@@ -30,7 +30,7 @@ from playwright.sync_api import Page, TimeoutError as PWTimeout
 from ..tailor.structured import escape_latex
 from . import option_semantics
 from .deterministic_questions import (
-    graduation_start_date, immigration_authorization_required_question,
+    bind_age_option, graduation_start_date, immigration_authorization_required_question, profile_age,
     required_consent_authorized, resolve_question, resolve_text_question,
 )
 
@@ -567,6 +567,40 @@ def _covenant_answer_ok(text: str, desired: str, profile: dict[str, Any]) -> boo
     return (fact and says_no) or (not fact and says_yes)
 
 
+_UNSTATED_DEMOGRAPHIC = re.compile(
+    r"\b(?:what is your age|your age|age range|age group|age bracket|how old|"
+    r"sexual orientation|religion|religious|belief)\b"
+)
+_DECLINE_OPTION = re.compile(
+    r"prefer not|decline|don t wish|do not wish|rather not|not to say|not to answer|not disclose"
+)
+
+
+def _unstated_demographic_guard(
+    ref: str, question: str, option: str, profile: dict[str, Any],
+) -> str | None:
+    """Only the form's decline option may answer an unstored sensitive field.
+
+    The profile stores no age, orientation, or religion; any other option
+    would be an invented personal fact. Optional fields are then left blank.
+    """
+    if not option or not _UNSTATED_DEMOGRAPHIC.search(question):
+        return None
+    if _DECLINE_OPTION.search(option):
+        return None
+    if re.search(r"\bage\b|how old", question):
+        age = profile_age(profile)
+        if age is not None and bind_age_option({"x": option}, age) == "x":
+            return None
+        if age is not None:
+            return _err(f"click {ref}: refused {option!r}; the profile date of birth "
+                        f"gives age {age}, which is outside this bracket")
+    return _err(
+        f"click {ref}: refused {option!r}; the profile does not state this "
+        "demographic. Choose the form's decline option, or leave it blank if optional"
+    )
+
+
 def _profile_click_guard(
     page: Page, ref: str, profile: dict[str, Any] | None,
     job_locations: list[str] | None = None,
@@ -591,6 +625,9 @@ def _profile_click_guard(
     degree_error = _degree_claim_guard(question, option, profile)
     if degree_error:
         return degree_error
+    demographic_error = _unstated_demographic_guard(ref, question, option, profile)
+    if demographic_error:
+        return demographic_error
     if (
         any(term in question for term in ("recording", "recorded", "record interview"))
         and any(term in question for term in ("consent", "agree", "permission"))
@@ -1763,6 +1800,9 @@ def _date_profile_guard(
                 f"graduation date {expected_raw!r}"
             )
         if not selected and not selected_range:
+            # "Before September 2027" provably contains an April 2027 grad.
+            if option_semantics.open_ended_covers(value, expected_raw):
+                return None
             return _err(
                 f"date selection blocked: cannot prove {value!r} matches "
                 f"grounded graduation date {expected_raw!r}"
@@ -1978,6 +2018,10 @@ def _select_profile_guard(
     degree_error = _degree_claim_guard(question, value, profile)
     if degree_error:
         return degree_error
+    demographic_error = _unstated_demographic_guard(
+        ref, question, " ".join(re.sub(r"[^a-z0-9]+", " ", str(value).casefold()).split()), profile)
+    if demographic_error:
+        return demographic_error.replace("click", "select_option", 1)
     recording_consent: bool | None = None
     required = (loc.get_attribute("aria-required") == "true" or loc.get_attribute("required") is not None
                 or loc.get_attribute("data-applyd-required") == "true")

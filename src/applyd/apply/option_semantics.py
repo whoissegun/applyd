@@ -186,6 +186,27 @@ def parse_months(value: object) -> frozenset[tuple[int, int]] | None:
     return None
 
 
+def open_ended_covers(label: object, anchor: object) -> bool:
+    """Whether an open-ended label ("Before September 2027", "September 2029
+    or later") includes the anchor month ("2027-04")."""
+    text = norm(label)
+    target = parse_months(anchor)
+    if not text or not target or len(target) != 1:
+        return False
+    (year, month), = target
+    before = re.match(r"(?:before|prior to|earlier than) (.+)$", text)
+    after = re.match(r"(.+?) (?:or later|onwards?|and later|or after|and beyond)$", text) \
+        or re.match(r"(?:after|later than|beyond) (.+)$", text)
+    bound = _point((before or after).group(1)) if (before or after) else None
+    if not bound or len(bound[1]) != 1:
+        return False
+    edge = (bound[0], bound[1][0])
+    if before:
+        return (year, month) < edge
+    inclusive = not re.match(r"(?:after|later than|beyond) ", text)
+    return (year, month) >= edge if inclusive else (year, month) > edge
+
+
 def parse_month(value: object) -> tuple[int, tuple[int, ...]] | None:
     """Single-year view of parse_months (kept for callers and tests)."""
     covered = parse_months(value)

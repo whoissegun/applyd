@@ -462,6 +462,36 @@ class JevPlanner:
                        if level and level in str(option.get('label', '')).casefold()]
             if len(matches) == 1:
                 multi_values, multi_predicate = matches, 'degree_level_in_progress_multi'
+        elif (re.search(r'\b(?:locations?|offices?|cities)\b', question_key)
+                and re.search(r'\b(?:open to|willing to|interested in|consider|placed|prefer\w*)\b', question_key)
+                and not re.search(r'\b(?:authori[sz]\w*|legally|eligible|citizen\w*|visa|sponsor\w*|reside|live)\b',
+                                  question_key)):
+            # "Select all locations you would be open to": a candidate who
+            # relocates anywhere and works onsite is open to every offered
+            # place. Non-place options (none, remote only, other) stay off.
+            # "In addition to the location you are applying to" leaves the
+            # job's own office out; "Select 1-3" caps the count, in form order.
+            prefs = profile.get('employment_preferences') or {}
+            if prefs.get('willing_to_relocate') is True and prefs.get('willing_to_work_onsite') is True:
+                own = [re.sub(r'[^a-z0-9]+', ' ', str(loc).casefold()).strip() for loc in job_locations or []]
+                in_addition = 'in addition to' in question_key
+                places = [str(option.get('label', '')) for option in options
+                          if not re.search(r'\b(?:none|no preference|not|other|remote)\b',
+                                           str(option.get('label', '')).casefold())
+                          and not (in_addition and any(
+                              re.sub(r'[^a-z0-9]+', ' ', str(option.get('label', '')).casefold()).strip() in loc
+                              for loc in own))]
+                cap = re.search(r'\b(?:select|choose|pick) (?:\d+ )?(?:to |up to )?(\d+)\b|\bup to (\d+)\b', question_key)
+                if cap:
+                    places = places[:int(cap.group(1) or cap.group(2))]
+                if places:
+                    multi_values, multi_predicate = places, 'open_locations_multi'
+        elif (group.get('required') and len(options) == 1
+                and re.search(r'\b(?:safe sender|spam|junk)\b', question_key)
+                and not re.search(r'\b(?:agree|consent|certif\w*|attest|authori[sz]\w*|terms)\b', question_key)):
+            # A lone required checkbox that only asks the candidate to
+            # whitelist the recruiter's email is an acknowledgement, not a claim.
+            multi_values, multi_predicate = [str(options[0].get('label', ''))], 'email_notice_acknowledgement'
         if group.get('kind') == 'checkbox' and isinstance(multi_values, list):
             known = {str(value).strip().casefold() for value in multi_values if value}
             selected = [option for option in options

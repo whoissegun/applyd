@@ -110,6 +110,48 @@ def _relative_window(label: str) -> tuple[float, float] | None:
     return None
 
 
+def profile_age(profile: Mapping[str, Any], today: date | None = None) -> int | None:
+    """Whole years from the profile's ISO ``date_of_birth``; None when unset."""
+    raw = profile.get("date_of_birth") or (profile.get("demographics") or {}).get("date_of_birth")
+    try:
+        born = date.fromisoformat(str(raw)) if raw else None
+    except ValueError:
+        return None
+    if born is None:
+        return None
+    today = today or date.today()
+    return today.year - born.year - ((today.month, today.day) < (born.month, born.day))
+
+
+def bind_age_option(rendered: Mapping[str, str], age: int) -> str | None:
+    """Return the one offered age bracket containing ``age``.
+
+    Understands "18-21", "18 to 24", "25+", "17 or younger", "under 18",
+    "60 or older" and "over 40". Ambiguous or missing brackets return None.
+    """
+    hits = []
+    for key, label in rendered.items():
+        text = _norm(label)
+        nums = [int(n) for n in re.findall(r"\d+", text)]
+        if not nums:
+            continue
+        if len(nums) >= 2:
+            low, high = nums[0], nums[1]
+        elif re.search(r"\b(?:under|below|less than|younger than)\b", text):
+            low, high = 0, nums[0] - 1
+        elif re.search(r"\b(?:or younger|or under|or less|and under|and younger)\b", text):
+            low, high = 0, nums[0]
+        elif re.search(r"\b(?:over|above|older than|more than)\b", text):
+            low, high = nums[0] + 1, 200
+        elif re.search(r"\+|\b(?:or older|or over|or above|and over|and older|or more)\b", label.lower()):
+            low, high = nums[0], 200
+        else:
+            continue
+        if low <= age <= high:
+            hits.append(key)
+    return hits[0] if len(hits) == 1 else None
+
+
 def is_job_start_question(question: str) -> bool:
     """Job-start wording only.
 
@@ -121,6 +163,7 @@ def is_job_start_question(question: str) -> bool:
         r"\b(?:(?:target|desired|preferred|anticipated|expected|earliest|ideal|potential) "
         r"(?:start|starting) (?:date|term|month|time)|"
         r"when (?:can|could|would) you (?:start|begin)|available to (?:start|begin)|"
+        r"how (?:quickly|soon) (?:can|could|would) you (?:start|begin|join)|"
         r"when are you available|availability to start|start term|"
         r"(?:internship|co op|employment|job|role) start (?:date|term|month))\b", text)
     ) and not re.search(r"\b(?:graduat|school|education|degree|previous|last role)\b", text)
@@ -939,12 +982,40 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
             and not re.search(r"\b(?:have you|did you|are you|will you)\b", text) and grad):
         rendered = _options(options)
         choice = _bind(options, grad)
+        if choice is None:
+            # "Before September 2027" truly contains an April 2027 graduation.
+            covering = [k for k, label in rendered.items() if option_semantics.open_ended_covers(label, grad)]
+            choice = covering[0] if len(covering) == 1 else None
         if choice is None and isinstance(policy, Mapping) and policy.get("graduation_date_nearest_option") is True \
                 and option_semantics.mostly_dates(rendered.values()):
             choice = option_semantics.bind_nearest_month(rendered, grad, prefer_after=False)
         if choice is not None:
             return DeterministicAnswer(choice, "education_control", rendered.get(choice, grad),
                                        "structured graduation date bound to offered option")
+    # "Have you previously completed at least 1 internship ...?" counts the
+    # internship titles in the source resume (all listed roles have ended).
+    internship_question = re.search(
+        r"\b(?:completed|had|done|have you (?:previously )?(?:completed|had|done))\b.{0,40}\binternships?\b", text)
+    if internship_question and any(_boolean_label(l) is not None for l in _options(options).values()):
+        experience = ((profile.get("resume_facts") or {}).get("experience") or [])
+        interns = [e for e in experience if isinstance(e, Mapping) and "intern" in _norm(e.get("title") or "")]
+        needed = re.search(r"\bat least (\d+|one|two|three)\b", text)
+        words = {"one": 1, "two": 2, "three": 3}
+        minimum = (int(needed.group(1)) if needed.group(1).isdigit() else words[needed.group(1)]) if needed else 1
+        if experience:
+            return _result(options, len(interns) >= minimum, "internships_completed",
+                           f"{len(interns)} internship roles on the source resume")
+    # "Please select your top preferred location": a candidate who relocates
+    # anywhere has no preference, so take the posting's first-listed office.
+    if re.search(r"\b(?:top|most) preferred (?:office |work )?location\b|^(?:please )?select your preferred location\b", text):
+        prefs = profile.get("employment_preferences") or {}
+        rendered = _options(options)
+        if prefs.get("willing_to_relocate") is True and rendered:
+            first_job_place = _norm(re.split(r"[;|]", job_locations[0])[0]) if job_locations else ""
+            listed = [k for k, label in rendered.items() if _norm(label) and _norm(label) in first_job_place]
+            choice = listed[0] if listed else next(iter(rendered))
+            return DeterministicAnswer(choice, "preferred_location", rendered[choice],
+                                       "relocates anywhere; posting's first-listed office")
     # GPA bands on a 4.0 scale from a different-scale GPA, when the profile
     # explicitly allows linear conversion.
     if re.search(r"\bgpa\b|grade point average", text) and not set(_options(options)) <= {"yes", "no", "review"}:
@@ -1257,11 +1328,13 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
     # accessible label (for example, "Race Select ... Hispanic or Latino ...").
     # Classify the field heading before scanning substrings from its options;
     # otherwise a Race field can be mistaken for the Hispanic boolean field.
-    if text == "race" or text.startswith("race select ") or "identify your race" in text:
+    if (text == "race" or text.startswith("race select ") or "identify your race" in text
+            or re.match(r"race (?:please )?select (?:one|the|all)\b", text)):
         value = demographics.get("ethnicity", profile.get("ethnicity"))
         return _result(options, value, "ethnicity", "structured demographic field") \
             if value else _review(options, "ethnicity", "ethnicity missing")
-    if text == "gender" or text.startswith("gender select "):
+    if (text == "gender" or text.startswith("gender select ")
+            or re.match(r"(?:how would you describe|what is|please select) your gender\b", text)):
         value = demographics.get("gender", profile.get("gender"))
         return _result(options, value, "gender", "structured demographic field") \
             if value else _review(options, "gender", "gender missing")
@@ -1294,6 +1367,15 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
     sensitive = re.search(
         r"\b(?:what is your sex|your sex|sex registered|sex assigned|assigned at birth|registered at birth|"
         r"sexual orientation|religion|belief|what is your age|age range|age group|age bracket)\b", text)
+    age_question = re.search(
+        r"\b(?:what is your age|your (?:current )?age|current age|age range|age group|age bracket|how old)\b", text)
+    if age_question and not set(_options(options)) <= {"yes", "no", "review"}:
+        age = profile_age(profile)
+        if age is not None:
+            choice = bind_age_option(_options(options), age)
+            if choice is not None:
+                return DeterministicAnswer(choice, "age_bracket", _options(options)[choice],
+                                           "age computed from the profile date of birth")
     if sensitive and not set(_options(options)) <= {"yes", "no", "review"}:
         gender = demographics.get("gender", profile.get("gender"))
         if re.search(r"\b(?:what is your sex|your sex)\b", text) and isinstance(gender, str) \
@@ -1528,7 +1610,9 @@ def resolve_text_question(question: str, profile: Mapping[str, Any], *,
     # "Do you have a work permit or eligibility to work in the UK? If so,
     # please specify your permit or visa type." (free text)
     if (re.search(r"\b(?:work permit|eligib\w*|right to work|authori[sz]\w*)\b", text)
-            and re.search(r"\bif (?:so|yes)\b|\bplease specify\b|\bwhat type\b|\bwhich (?:visa|permit)\b", text)
+            and re.search(r"\bif (?:so|yes)\b|\bplease specify\b|\bwhat type\b|\bwhich (?:visa|permit)\b"
+                          r"|\b(?:share|provide|give)\b.*\bdetails\b|\bdetails of your\b"
+                          r"|^what (?:is|s) your (?:current )?(?:right to work|work authori[sz]ation|work permit)(?: status)?$", text)
             and not re.search(r"\b(?:ever|previously|denied)\b", text)):
         regions = _regions(question) or _location_regions(profile, job_locations)
         if len(regions) == 1:
@@ -1565,6 +1649,12 @@ def resolve_text_question(question: str, profile: Mapping[str, Any], *,
         if grad_start:
             # Typed fields take the date; dropdowns then bind the closest
             # offered option to it in select_option.
+            if input_type in {'text', 'textarea'} and re.search(r"\bhow (?:quickly|soon)\b", text):
+                # Prose question: a bare ISO date reads oddly here.
+                return DeterministicAnswer(
+                    'text', 'start_availability',
+                    f"From {grad_start.day} {grad_start:%B %Y}, after I graduate.",
+                    'start anchored on graduation month')
             value = grad_start.strftime('%Y-%m' if input_type == 'month' else '%Y-%m-%d')
             return DeterministicAnswer('text', 'start_availability', value,
                                        'start anchored on graduation month')
