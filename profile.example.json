@@ -31,6 +31,7 @@
   "language_proficiency": {},
   "historical_application_answers": {},
   "over_18": true,
+  "date_of_birth": null,
   "security_clearances": [],
   "years_professional_experience": 1,
   "experience_counts_as_full_time": null,
@@ -108,7 +109,8 @@
     "willing_to_travel": true,
     "excluded_titles": [],
     "excluded_companies": [],
-    "excluded_locations": []
+    "excluded_locations": [],
+    "allowed_countries": []
   },
   "application_policy": {
     "required_consents": false,

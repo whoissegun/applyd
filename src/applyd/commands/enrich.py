@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from datetime import datetime, timedelta, timezone
@@ -10,7 +11,7 @@ from typing import Optional
 import httpx
 
 from ..config import load_env
-from ..eligibility import title_exclusion_match
+from ..eligibility import company_exclusion_match, title_exclusion_match
 from ..enrichment import MIN_USEFUL_CHARS, fetch_text, local_browser_retriever
 from ..enrichment.extract import JobExtractor
 from ..discovery.routing import parse_ats_url
@@ -57,18 +58,27 @@ def cmd_enrich(args: argparse.Namespace) -> int:
     profile_record = repo.get_profile()
     profile = profile_record[0] if profile_record else {}
     first_seen_on = getattr(args, "first_seen_on", None)
+    ids_path = getattr(args, "job_ids", None)
+    only_ids = ({line.strip() for line in Path(ids_path).read_text().splitlines() if line.strip()}
+                if ids_path else None)
     title_skipped = 0
+    company_skipped = 0
 
     def wanted(job: Job) -> bool:
-        nonlocal title_skipped
+        nonlocal title_skipped, company_skipped
         if first_seen_on and job.first_seen_at.date().isoformat() != first_seen_on:
             return False
         if args.source and job.source != args.source:
+            return False
+        if only_ids is not None and job.id not in only_ids:
             return False
         # Evaluation rejects these from the title alone; do not pay to fetch
         # or extract them. They stay pending if the user drops the pattern.
         if title_exclusion_match(job.title, profile):
             title_skipped += 1
+            return False
+        if company_exclusion_match(job.company, profile):
+            company_skipped += 1
             return False
         return True
 
@@ -116,6 +126,11 @@ def cmd_enrich(args: argparse.Namespace) -> int:
     if title_skipped:
         print(
             f"→ {title_skipped} jobs skipped by exclude_title_patterns (no fetch, no Kimi)",
+            file=sys.stderr,
+        )
+    if company_skipped:
+        print(
+            f"→ {company_skipped} jobs skipped by excluded_companies (no fetch, no Kimi)",
             file=sys.stderr,
         )
     if args.dry_run:

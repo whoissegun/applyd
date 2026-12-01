@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Iterable, Optional
@@ -20,7 +21,45 @@ from ..discovery.routing import (
     parse_ats_url,
 )
 from ..discovery.search import SearchProvider, make_provider
+from ..eligibility import company_exclusion_match, title_exclusion_match
+from ..locations import country_allowed
 from ..models import Job
+
+
+# Titles that name an early career stage rank ahead of the rest under the cap.
+EARLY_CAREER_TITLE = re.compile(
+    r"new grad|graduate|university|early career|entry[- ]level|junior|"
+    r"associate|apprentice|\bintern(?:ship)?\b|\bI\b(?=\s*(?:$|[,(\-–]))|20(?:26|27)",
+    re.IGNORECASE,
+)
+TECHNICAL_TITLE = re.compile(
+    r"engineer|developer|software|\bswe\b|machine learning|\bml\b|\bai\b|"
+    r"research|scientist|devops|infrastructure|full[- ]?stack|backend|frontend",
+    re.IGNORECASE,
+)
+
+
+def _fit_rank(job: Job) -> tuple[bool, bool, bool, float]:
+    """Early-career technical titles first, then technical, then early-career."""
+    title = job.title or ""
+    early = bool(EARLY_CAREER_TITLE.search(title))
+    technical = bool(TECHNICAL_TITLE.search(title))
+    fresh = job.posted_at.timestamp() if job.posted_at else 0
+    return (early and technical, technical, early, fresh)
+
+
+def _fits_profile(job: Job, profile: dict | None) -> bool:
+    """Drop postings the user's title/company/country rules would reject anyway.
+
+    Checked before the run cap so excluded roles never crowd out fitting ones.
+    """
+    if not profile:
+        return True
+    if title_exclusion_match(job.title or "", profile):
+        return False
+    if not country_allowed(job.locations, profile)[0]:
+        return False
+    return company_exclusion_match(job.company or "", profile) is None
 
 
 def _seed_cache_from_jobs(cache: ResolverCache, jobs: Iterable[Job]) -> int:
@@ -51,13 +90,19 @@ def _seed_cache_from_jobs(cache: ResolverCache, jobs: Iterable[Job]) -> int:
 def _freshest_within_limit(
     jobs: Iterable[Job], *, written: int, limit: int,
     existing_ids: set[str] | None = None,
+    profile: dict | None = None,
 ) -> list[Job]:
-    """Return the freshest remaining slice under a run-wide hard cap."""
-    values = [job for job in jobs if existing_ids is None or job.id not in existing_ids]
-    values.sort(
-        key=lambda job: job.posted_at.timestamp() if job.posted_at else 0,
-        reverse=True,
-    )
+    """Return the best remaining slice under a run-wide hard cap.
+
+    Profile-excluded titles/companies are dropped; early-career technical
+    titles rank first (see _fit_rank), then freshest.
+    """
+    values = [
+        job for job in jobs
+        if (existing_ids is None or job.id not in existing_ids)
+        and _fits_profile(job, profile)
+    ]
+    values.sort(key=_fit_rank, reverse=True)
     if limit <= 0:
         return values
     remaining = max(0, limit - written)
@@ -98,6 +143,9 @@ def cmd_discover(args: argparse.Namespace) -> int:
     repo = get_local_store()
     existing_ids = {job.id for job in repo.iter_all(active_only=False)} \
         if getattr(args, "new_only", False) else None
+
+    profile_record = repo.get_profile()
+    profile = profile_record[0] if profile_record else {}
 
     cache = ResolverCache(Path(args.cache))
     cache.load()
@@ -147,7 +195,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
                 candidate_jobs, unsupported = _supported_jobs(fetched_jobs)
             jobs = _freshest_within_limit(
                 candidate_jobs, written=total_new + total_updated, limit=args.limit,
-                existing_ids=existing_ids,
+                existing_ids=existing_ids, profile=profile,
             )
             new, updated = repo.upsert(jobs)
             if existing_ids is not None:
@@ -186,6 +234,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
                     written=total_new + total_updated,
                     limit=args.limit,
                     existing_ids=existing_ids,
+                    profile=profile,
                 )
                 new, updated = repo.upsert(jobs)
                 if existing_ids is not None:
@@ -274,6 +323,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
                         written=total_new + total_updated,
                         limit=args.limit,
                         existing_ids=existing_ids,
+                        profile=profile,
                     )
                     new, updated = repo.upsert(jobs)
                     if existing_ids is not None:

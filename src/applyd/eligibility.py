@@ -1,11 +1,13 @@
 """Deterministic policy evaluation over model-extracted job facts."""
 from __future__ import annotations
 
+import html
 import re
 from datetime import date
 from dataclasses import dataclass
 from typing import Any
 
+from .locations import country_allowed
 from .models import Job
 
 
@@ -90,6 +92,16 @@ def _work_authorization(profile: dict[str, Any], country: str) -> Any:
 def academic_policy_reasons(job: Job, facts: dict[str, Any], profile: dict[str, Any]) -> list[dict[str, Any]]:
     """Exclude required postgraduate education, not preferred degrees or alternatives."""
     excluded = set((profile.get("preferences") or {}).get("excluded_required_education") or [])
+    # A title naming a postgraduate track ("ML Intern (PhD)") states the
+    # requirement even when the description never repeats it.
+    title = " ".join(re.sub(r"[^a-z0-9]+", " ", (job.title or "").casefold()).split())
+    if not re.search(r"\b(?:bachelor s?|bachelors|undergrad\w*|bs|ba|bsc)\b", title):
+        track = ("doctorate" if re.search(r"\b(?:ph ?d|doctoral)\b", title)
+                 else "masters" if re.search(r"\b(?:masters|master s)\b", title) else None)
+        if track in excluded:
+            return [{"code": "required_education_excluded", "job_value": track,
+                     "job_evidence": job.title, "user_rule": sorted(excluded),
+                     "user_fact": profile.get("academic_status") or profile.get("degree")}]
     education = facts.get("education") or {}
     if not isinstance(education, dict):
         return []
@@ -140,6 +152,28 @@ def academic_policy_reasons(job: Job, facts: dict[str, Any], profile: dict[str, 
     return [{"code": "required_education_excluded", "job_value": level,
              "job_evidence": evidence, "user_rule": sorted(excluded),
              "user_fact": profile.get("academic_status") or profile.get("degree")}]
+
+
+# Active-clearance wording the extractor can miss (e.g. HTML-escaped
+# descriptions). Only active, named clearances: "able to obtain" is not one.
+_CLEARANCE_TEXT = re.compile(
+    r"\b(?:ts\s*/\s*sci|top secret(?:\s*/\s*sci)?|full[- ]scope poly(?:graph)?|ci poly(?:graph)?|"
+    r"(?:active|current)\s+(?:secret|top secret|ts|security)\s+clearance)\b",
+    re.IGNORECASE,
+)
+
+
+def _clearance_quote(job: Job) -> str | None:
+    text = html.unescape(html.unescape(f"{job.title}\n{job.description or ''}"))
+    text = re.sub(r"<[^>]+>", " ", text)
+    match = _CLEARANCE_TEXT.search(text)
+    if not match:
+        return None
+    window = text[max(0, match.start() - 60): match.end() + 60]
+    if re.search(r"\b(?:obtain|eligib\w*|ability to)\b", window, re.IGNORECASE) and not re.search(
+            r"\b(?:active|current|required|must (?:have|hold|possess))\b", window, re.IGNORECASE):
+        return None
+    return " ".join(window.split())
 
 
 def _company_key(name: Any) -> str:
@@ -256,6 +290,15 @@ def evaluate_job(
             "user_rule": company_rule,
         })
 
+    in_country, countries = country_allowed(job.locations, profile)
+    if not in_country:
+        blockers.append({
+            "code": "location_country_excluded",
+            "job_evidence": "; ".join(job.locations),
+            "job_value": sorted(countries or []),
+            "user_rule": (profile.get("employment_preferences") or {}).get("allowed_countries"),
+        })
+
     title_match = title_exclusion_match(job.title, profile)
     if title_match:
         blockers.append(
@@ -286,6 +329,13 @@ def evaluate_job(
         )
 
     clearance = _fact(facts, "clearance", "not_stated")
+    clearance_quote = _clearance_quote(job) if clearance != "active_required" else None
+    if clearance_quote and not profile.get("security_clearances"):
+        blockers.append({
+            "code": "active_clearance_required",
+            "job_evidence": clearance_quote,
+            "user_fact": "no active clearance recorded",
+        })
     if clearance == "active_required":
         held = [str(value).casefold() for value in profile.get("security_clearances") or []]
         required_level = str((facts.get("clearance") or {}).get("level") or "").casefold()

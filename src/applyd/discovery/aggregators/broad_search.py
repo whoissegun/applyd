@@ -13,14 +13,27 @@ from ..routing import DEFAULT_EXCLUDED_ATS, detect_ats
 from ..search.base import SearchProvider
 
 
+# Each dork names the career stage. Generic titles ("backend engineer")
+# returned mostly senior postings in a Nov 2026 probe; stage-qualified
+# phrases returned 9-10 early-career titles out of 10.
 DEFAULT_DORKS = [
-    "software engineer",
-    "machine learning engineer",
-    "backend engineer",
-    "frontend engineer",
-    "new grad software",
-    "software engineer intern",
+    "new grad software engineer",
+    "new grad software engineer 2027",
+    "software engineer new graduate",
+    "university grad software engineer",
+    "early career software engineer",
+    "entry level software engineer",
+    "junior software engineer",
+    "associate software engineer",
+    "graduate machine learning engineer",
+    "machine learning engineer new grad",
+    "AI engineer new grad",
+    "software engineer I",
 ]
+
+# Boards that repost other companies' jobs. One hit pulls thousands of
+# third-party postings (Jobgether: 5,028 stored, 1 scored 70+).
+EXCLUDED_BOARD_SLUGS = frozenset({"jobgether"})
 
 ATS_SITE_RESTRICT = (
     "(site:boards.greenhouse.io OR site:jobs.lever.co "
@@ -40,7 +53,7 @@ def build_dork(keyword: str) -> str:
 def discover(
     provider: Optional[SearchProvider] = None,
     keyword_queries: Optional[Sequence[str]] = None,
-    results_per_query: int = 10,
+    results_per_query: int = 20,
     client: Optional[httpx.Client] = None,
     cache: Optional[BroadSearchCache] = None,
     include_default_excluded: bool = False,
@@ -94,6 +107,8 @@ def discover(
         per_ats: dict[str, int] = {}
         for ats, slug in sorted(discovered):
             if ats in DEFAULT_EXCLUDED_ATS and not include_default_excluded:
+                continue
+            if slug.lower() in EXCLUDED_BOARD_SLUGS:
                 continue
             module = ATS_MODULES.get(ats)
             if module is None:

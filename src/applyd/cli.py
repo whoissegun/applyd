@@ -136,6 +136,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_enr.add_argument("--source", choices=ALL_SOURCES,
                        help="only enrich jobs from this source")
     p_enr.add_argument("--first-seen-on", help="only process jobs first seen on YYYY-MM-DD")
+    p_enr.add_argument("--job-ids", help="file with one job id per line; only process these")
     p_enr.add_argument("--retry-failed", action="store_true",
                        help="re-try jobs previously marked fetch_tier=failed")
     p_enr.add_argument("--dry-run", action="store_true",
