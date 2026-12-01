@@ -1,12 +1,40 @@
 from __future__ import annotations
 
+import html
+import re
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
 from ...models import Job
 from .._base import http_client
+
+
+def _plain(markup: str) -> str:
+    text = re.sub(r"<li[^>]*>", "\n- ", markup)
+    text = re.sub(r"<br\s*/?>|</(?:p|div|li|ul)>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text))
+    return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+
+
+def lever_description(entry: dict[str, Any]) -> str:
+    """Intro, the requirement lists and the closing section as one text.
+
+    Lever's ``descriptionPlain`` is only the intro; responsibilities and
+    qualifications live in ``lists`` and the rest in ``additional``.
+    """
+    parts = [str(entry.get("descriptionPlain") or "").strip()
+             or _plain(str(entry.get("description") or ""))]
+    for section in entry.get("lists") or []:
+        if isinstance(section, dict):
+            body = _plain(str(section.get("content") or ""))
+            heading = str(section.get("text") or "").strip()
+            if body:
+                parts.append(f"{heading}\n{body}" if heading else body)
+    parts.append(str(entry.get("additionalPlain") or "").strip()
+                 or _plain(str(entry.get("additional") or "")))
+    return "\n\n".join(part for part in parts if part)
 
 
 def fetch(company: str, client: Optional[httpx.Client] = None) -> list[Job]:
@@ -54,10 +82,7 @@ def fetch(company: str, client: Optional[httpx.Client] = None) -> list[Job]:
                 locations=locations,
                 remote=remote,
                 posted_at=posted_at,
-                description=str(
-                    entry.get("descriptionPlain") or entry.get("description") or ""
-                )
-                or None,
+                description=lever_description(entry) or None,
                 raw=entry,
                 first_seen_at=now,
                 last_seen_at=now,
