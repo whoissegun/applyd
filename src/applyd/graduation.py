@@ -129,19 +129,20 @@ def graduation_windows(title: str, description: str) -> list[tuple[Month, Month,
 
 
 def full_posting_text(job: Any) -> str:
-    """Description plus ATS sections stored only in the raw record.
+    """Description, rebuilt from the raw Lever record when that is fuller.
 
-    Lever keeps requirements in ``lists`` and ``additional``; the stored
-    description holds only the intro.
+    Lever rows imported before the importer kept ``lists`` and
+    ``additional`` hold only the intro.
     """
-    parts = [getattr(job, "description", "") or ""]
+    description = getattr(job, "description", "") or ""
     raw = getattr(job, "raw", None) or {}
-    if isinstance(raw, dict):
-        for section in raw.get("lists") or []:
-            if isinstance(section, dict):
-                parts.append(f"{section.get('text') or ''}: {section.get('content') or ''}")
-        parts.append(str(raw.get("additionalPlain") or raw.get("additional") or ""))
-    return "\n".join(part for part in parts if part)
+    if isinstance(raw, dict) and "lists" in raw:
+        from .discovery.ats.lever import lever_description
+
+        full = lever_description(raw)
+        if len(full) > len(description):
+            return full
+    return description
 
 
 def graduation_mismatch(job: Any, profile: dict[str, Any]) -> dict[str, Any] | None:
