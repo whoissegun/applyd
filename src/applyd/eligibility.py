@@ -7,6 +7,7 @@ from datetime import date
 from dataclasses import dataclass
 from typing import Any
 
+from .graduation import graduation_mismatch
 from .locations import country_allowed
 from .models import Job
 
@@ -232,6 +233,9 @@ def evaluate_job(
 ) -> EligibilityResult:
     preferences = profile.get("preferences") or {}
     blockers: list[dict[str, Any]] = academic_policy_reasons(job, facts, profile)
+    grad_blocker = graduation_mismatch(job, profile)
+    if grad_blocker:
+        blockers.append(grad_blocker)
     uncertainties: list[dict[str, Any]] = []
 
     role_family_fact = facts.get("role_family") or {}
