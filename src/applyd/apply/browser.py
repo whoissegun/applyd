@@ -167,7 +167,14 @@ def persistent_local_page(
                 headless=headless,
                 args=["--disable-blink-features=AutomationControlled"],
             )
-        except Exception:
+        except Exception as chrome_exc:
+            # Installed Chrome refuses a profile another Chrome already holds;
+            # say so rather than reporting the bundled fallback's error.
+            if (profile / "SingletonLock").is_symlink() or (profile / "SingletonLock").exists():
+                raise BrowserConnectError(
+                    f"applyd's Chrome profile {profile} is already open in another "
+                    "Chrome window (e.g. a running `applyd browser-login`); close it and retry"
+                ) from chrome_exc
             try:
                 context = p.chromium.launch_persistent_context(
                     str(profile),
@@ -176,7 +183,8 @@ def persistent_local_page(
                 )
             except Exception as exc:
                 raise BrowserConnectError(
-                    f"could not launch local Chrome: {type(exc).__name__}: {exc}"
+                    f"could not launch local Chrome: {type(exc).__name__}: {exc} "
+                    f"(installed Chrome failed first: {type(chrome_exc).__name__}: {chrome_exc})"
                 ) from exc
         try:
             # A persistent profile may restore the tab from the previous run,
