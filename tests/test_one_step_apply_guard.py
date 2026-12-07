@@ -111,3 +111,55 @@ class WaasDialogSnapshotTests(unittest.TestCase):
         finally:
             browser.close()
             pw.stop()
+
+
+TEMPLATE = {
+    "greeting": "hey {first_name}!",
+    "fallback_greeting": "hey!",
+    "body": "i'm a test candidate. {company_line} would love to chat.",
+    "company_line": "when i saw what you're building at {company} ({one_liner}), i knew i wanted to be part of it.",
+    "fallback_company_line": "i think what you're building at {company} is really cool.",
+}
+
+
+class FounderMessageTests(unittest.TestCase):
+    def test_renders_only_founder_company_and_one_liner(self) -> None:
+        from applyd.discovery.aggregators.yc_jobs import founder_message
+        raw = {"companyName": "Acme", "companyOneLiner": "Rockets for everyone…",
+               "hiringManager": {"first_name": "Pat"}}
+        self.assertEqual(
+            founder_message(TEMPLATE, raw),
+            "hey Pat!\n\ni'm a test candidate. when i saw what you're building at Acme "
+            "(rockets for everyone), i knew i wanted to be part of it. would love to chat.")
+
+    def test_fallbacks_and_missing_template(self) -> None:
+        from applyd.discovery.aggregators.yc_jobs import founder_message
+        self.assertEqual(
+            founder_message(TEMPLATE, {"companyName": "Acme"}),
+            "hey!\n\ni'm a test candidate. i think what you're building at Acme is really cool. would love to chat.")
+        self.assertIsNone(founder_message(None, {"companyName": "Acme"}))
+
+    def test_fill_uses_fixed_message_on_waas_only(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+            pw = sync_playwright().start()
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:  # pragma: no cover
+            raise unittest.SkipTest(f"Chrome unavailable: {exc}")
+        try:
+            from applyd.apply.tools import _grounded_fill_value
+            page = browser.new_page()
+            page.set_content(WAAS_DIALOG)
+            page.eval_on_selector("textarea", "e => e.setAttribute('data-applyd-ref', 'm1')")
+            profile = {"_fixed_waas_message": "hey Pat! fixed text"}
+            value, _ = _grounded_fill_value(page, "m1", "model wrote this", profile)
+            self.assertEqual(value, "model wrote this")  # not on workatastartup.com
+            page.route("https://www.workatastartup.com/jobs/1",
+                       lambda route: route.fulfill(body=WAAS_DIALOG, content_type="text/html"))
+            page.goto("https://www.workatastartup.com/jobs/1")
+            page.eval_on_selector("textarea", "e => e.setAttribute('data-applyd-ref', 'm1')")
+            value, _ = _grounded_fill_value(page, "m1", "model wrote this", profile)
+            self.assertEqual(value, "hey Pat! fixed text")
+        finally:
+            browser.close()
+            pw.stop()

@@ -819,6 +819,10 @@ def _grounded_fill_value(
         ).split()
     )
     answer = " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
+    fixed_message = profile.get('_fixed_waas_message')
+    if (fixed_message and normalized == 'your message'
+            and 'workatastartup.com' in (page.url or '')):
+        return str(fixed_message), "used the candidate's fixed Work at a Startup message"
     if 'employer' in normalized and any(term in normalized for term in ('current', 'most recent', 'previous')):
         if re.search(r'\b(?:student|studying)\b', answer):
             raise ValueError('student affiliation is not an employer; use source resume employment, not current_company')

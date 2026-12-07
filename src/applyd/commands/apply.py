@@ -125,8 +125,11 @@ def cmd_apply(args: argparse.Namespace) -> int:
 
     apply_url = preferred_apply_url(job.id, job.url, company=job.company)
     if job.source == "yc":
-        from ..discovery.aggregators.yc_jobs import waas_job_url
+        from ..discovery.aggregators.yc_jobs import founder_message, waas_job_url
         apply_url = waas_job_url(job.raw)
+        message = founder_message(profile.get("waas_message"), job.raw)
+        if message:
+            profile = {**profile, "_fixed_waas_message": message}
         if not apply_url:
             print("✗ YC posting has no Work at a Startup job id; apply manually")
             return 3

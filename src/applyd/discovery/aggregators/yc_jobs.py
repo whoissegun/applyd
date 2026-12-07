@@ -131,6 +131,29 @@ def waas_job_url(raw: dict[str, Any]) -> str | None:
     return f"https://www.workatastartup.com/jobs/{match.group(1)}" if match else None
 
 
+def founder_message(template: dict[str, Any] | None, raw: dict[str, Any]) -> str | None:
+    """Render the candidate's own Work at a Startup message for one posting.
+
+    Only the founder's first name, the company name and YC's company one-liner
+    vary; every other word comes from the profile template, so the model
+    cannot invent claims about the candidate or the company.
+    """
+    if not template or not template.get("body"):
+        return None
+    company = str(raw.get("companyName") or "").strip()
+    founder = str((raw.get("hiringManager") or {}).get("first_name") or "").strip()
+    one_liner = re.sub(r"[\s.…]+$", "", str(raw.get("companyOneLiner") or "")).strip()
+    if company and one_liner:
+        company_line = template["company_line"].format(company=company, one_liner=one_liner.lower())
+    elif company:
+        company_line = template["fallback_company_line"].format(company=company)
+    else:
+        company_line = ""
+    greeting = template["greeting"].format(first_name=founder) if founder else template["fallback_greeting"]
+    body = template["body"].format(company_line=company_line).strip()
+    return f"{greeting}\n\n{body}"
+
+
 def job_from_props(posting: Posting, props: dict[str, Any], now: datetime) -> Job | None:
     job = props.get("job") or {}
     if not job.get("title"):
