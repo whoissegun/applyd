@@ -54,3 +54,26 @@ class OneStepApplyLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScriptLinkSnapshotTests(unittest.TestCase):
+    def test_hrefless_pointer_link_is_listed(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+            pw = sync_playwright().start()
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:  # pragma: no cover
+            raise unittest.SkipTest(f"Chrome unavailable: {exc}")
+        try:
+            from applyd.apply.tools import snapshot
+            page = browser.new_page()
+            page.set_content(
+                '<a style="cursor:pointer" onclick="1">Apply</a>'
+                '<a>Plain text anchor</a>'
+            )
+            out = snapshot(page)
+            self.assertIn("'Apply'", out)
+            self.assertNotIn("Plain text anchor", out)
+        finally:
+            browser.close()
+            pw.stop()

@@ -274,6 +274,10 @@ _SNAPSHOT_JS = r"""() => {
         const role = el.getAttribute('role');
         if (role && ['combobox', 'button', 'checkbox', 'radio', 'textbox', 'switch', 'menuitem', 'tab', 'searchbox'].includes(role)) return true;
         if (tag === 'a' && el.hasAttribute('href')) return true;
+        // Script-driven links with no href (Work at a Startup's "Apply"
+        // opens its message dialog this way) are clickable when they show a
+        // label and a pointer cursor.
+        if (tag === 'a' && (el.innerText || '').trim() && getComputedStyle(el).cursor === 'pointer') return true;
         return false;
     };
 
@@ -284,7 +288,7 @@ _SNAPSHOT_JS = r"""() => {
         return false;
     };
 
-    for (const el of document.querySelectorAll('input, textarea, select, button, a[href], [role]')) {
+    for (const el of document.querySelectorAll('input, textarea, select, button, a, [role]')) {
         // Cap the scan: content-heavy pages (stripe.com/jobs has thousands of
         // anchors) make this loop crawl, and the output is truncated at 8k
         // chars anyway. Form controls appear long before ref 300 in practice.
