@@ -502,6 +502,11 @@ def _is_submit_control(page: Page, ref: str) -> bool:
             const type = (el.type || '').toLowerCase();
             const text = (el.innerText || el.value || '').trim().toLowerCase();
             const inForm = !!el.closest('form');
+            // A sign-up deep link (YC's "Apply to role ›") applies in one step
+            // for a logged-in user: it is a submission, not navigation.
+            const link = el.closest('a');
+            const href = decodeURIComponent((link && link.getAttribute('href')) || '');
+            if (/[?&]signup_job_id=/.test(href)) return true;
             return (
                 (tag === 'input' && (type === 'submit' || type === 'image')) ||
                 (tag === 'button' && (

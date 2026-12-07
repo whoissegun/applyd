@@ -124,6 +124,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
         persisted = True
 
     apply_url = preferred_apply_url(job.id, job.url, company=job.company)
+    if job.source == "yc":
+        from ..discovery.aggregators.yc_jobs import waas_job_url
+        apply_url = waas_job_url(job.raw)
+        if not apply_url:
+            print("✗ YC posting has no Work at a Startup job id; apply manually")
+            return 3
     browser_provider = args.browser
     if browser_provider == "auto":
         browser_provider = "brightdata" if detect_ats(apply_url) == "lever" else "local"

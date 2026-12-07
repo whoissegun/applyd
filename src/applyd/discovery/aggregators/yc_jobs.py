@@ -119,6 +119,18 @@ def _locations(value: Any) -> list[str]:
     return [normalize_location(part) for part in str(value or "").split(" / ") if part.strip()]
 
 
+def waas_job_url(raw: dict[str, Any]) -> str | None:
+    """The Work at a Startup job page for a YC posting.
+
+    YC's "Apply to role" link is a sign-up deep link (signup_job_id=N) that
+    applies in one step for a logged-in user, with no form or Send button for
+    test mode to stop. The WaaS job page instead opens a message dialog whose
+    Send button is an ordinary submit control.
+    """
+    match = re.search(r"signup_job_id(?:=|%3D)(\d+)", str(raw.get("applyUrl") or ""))
+    return f"https://www.workatastartup.com/jobs/{match.group(1)}" if match else None
+
+
 def job_from_props(posting: Posting, props: dict[str, Any], now: datetime) -> Job | None:
     job = props.get("job") or {}
     if not job.get("title"):
