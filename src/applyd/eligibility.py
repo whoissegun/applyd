@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .graduation import graduation_mismatch
-from .locations import country_allowed
+from .locations import country_allowed, location_countries
 from .models import Job
 
 
@@ -399,6 +399,29 @@ def evaluate_job(
                         "user_fact": status,
                     }
                 )
+
+    # YC states visa policy as a structured field. "US citizen/visa only"
+    # rules out every US office for a candidate who needs sponsorship; the
+    # posting stays open only if it also names a non-US country the
+    # candidate may work in (e.g. Canada).
+    raw = job.raw if isinstance(job.raw, dict) else {}
+    if job.source == "yc" and "citizen/visa only" in str(raw.get("visa") or "").casefold():
+        us = _work_authorization(profile, "US")
+        countries = location_countries(job.locations) or set()
+        other_ok = {
+            code for code in countries - {"US", "OTHER"}
+            if isinstance(_work_authorization(profile, code), dict)
+            and _work_authorization(profile, code).get("authorized")
+            and not _work_authorization(profile, code).get("requires_sponsorship")
+        }
+        if isinstance(us, dict) and (not us.get("authorized") or us.get("requires_sponsorship")) \
+                and "US" in countries and not other_ok:
+            blockers.append({
+                "code": "sponsorship_unavailable",
+                "country": "US",
+                "job_evidence": f"Visa: {raw.get('visa')}",
+                "user_fact": us,
+            })
 
     required_years = _fact(facts, "minimum_years_experience")
     known_years = profile.get("years_professional_experience")

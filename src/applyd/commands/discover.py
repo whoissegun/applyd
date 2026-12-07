@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from datetime import date, timedelta
 from typing import Iterable, Optional
 
 import httpx
@@ -22,7 +23,7 @@ from ..discovery.routing import (
 )
 from ..discovery.search import SearchProvider, make_provider
 from ..eligibility import company_exclusion_match, title_exclusion_match
-from ..locations import country_allowed
+from ..locations import country_allowed, location_countries
 from ..models import Job
 
 
@@ -60,6 +61,30 @@ def _fits_profile(job: Job, profile: dict | None) -> bool:
     if not country_allowed(job.locations, profile)[0]:
         return False
     return company_exclusion_match(job.company or "", profile) is None
+
+
+def _yc_fits(job: Job, profile: dict | None) -> bool:
+    """YC's structured fields rule out postings before any Kimi cost.
+
+    Drops roles asking for more years than the user has, and US-only
+    postings that will not sponsor when the user needs US sponsorship.
+    """
+    if not _fits_profile(job, profile):
+        return False
+    if not profile:
+        return True
+    required = aggregators.yc_jobs.min_years(job.raw.get("minExperience"))
+    have = profile.get("years_professional_experience")
+    if required is not None and isinstance(have, (int, float)) and required > have:
+        return False
+    visa = str(job.raw.get("visa") or "").casefold()
+    if "citizen/visa only" in visa:
+        countries = location_countries(job.locations)
+        us = ((profile.get("work_authorization") or {}).get("US")) or {}
+        needs_sponsor = bool(us) and (not us.get("authorized") or us.get("requires_sponsorship"))
+        if needs_sponsor and countries == {"US"}:
+            return False
+    return True
 
 
 def _seed_cache_from_jobs(cache: ResolverCache, jobs: Iterable[Job]) -> int:
@@ -166,7 +191,11 @@ def cmd_discover(args: argparse.Namespace) -> int:
         except Exception as e:
             print(f"  ✗ failed to parse {targets_path}: {e}", file=sys.stderr)
 
-    run_broad = not args.no_broad and broad_dorks != []
+    yc_only = bool(getattr(args, "yc_only", False))
+    run_yc = yc_only or not getattr(args, "no_yc", False)
+    if yc_only:
+        companies = []
+    run_broad = not yc_only and not args.no_broad and broad_dorks != []
     need_provider = bool(companies) or run_broad
 
     with httpx.Client(timeout=60.0, headers={"User-Agent": "applyd/0.1"}) as client:
@@ -186,34 +215,69 @@ def cmd_discover(args: argparse.Namespace) -> int:
         else:
             provider_name = "none"
 
-        print("→ aggregator: SimplifyJobs...", file=sys.stderr)
-        try:
-            fetched_jobs = aggregators.simplifyjobs.fetch(client)
-            candidate_jobs = fetched_jobs
-            unsupported = 0
-            if not args.include_unsupported_ats:
-                candidate_jobs, unsupported = _supported_jobs(fetched_jobs)
-            jobs = _freshest_within_limit(
-                candidate_jobs, written=total_new + total_updated, limit=args.limit,
-                existing_ids=existing_ids, profile=profile,
-            )
-            new, updated = repo.upsert(jobs)
-            if existing_ids is not None:
-                existing_ids.update(job.id for job in jobs)
-            total_new += new
-            total_updated += updated
-            seeded = _seed_cache_from_jobs(cache, jobs)
-            print(
-                f"  {len(fetched_jobs)} fetched, {len(jobs)} kept, "
-                f"{unsupported} unsupported skipped, "
-                f"+{new} new, {updated} updated, "
-                f"{seeded} cache seeds",
-                file=sys.stderr,
-            )
-        except Exception as e:
-            msg = f"simplifyjobs: {e}"
-            errors.append(msg)
-            print(f"  ✗ {msg}", file=sys.stderr)
+        if not yc_only:
+            print("→ aggregator: SimplifyJobs...", file=sys.stderr)
+            try:
+                fetched_jobs = aggregators.simplifyjobs.fetch(client)
+                candidate_jobs = fetched_jobs
+                unsupported = 0
+                if not args.include_unsupported_ats:
+                    candidate_jobs, unsupported = _supported_jobs(fetched_jobs)
+                jobs = _freshest_within_limit(
+                    candidate_jobs, written=total_new + total_updated, limit=args.limit,
+                    existing_ids=existing_ids, profile=profile,
+                )
+                new, updated = repo.upsert(jobs)
+                if existing_ids is not None:
+                    existing_ids.update(job.id for job in jobs)
+                total_new += new
+                total_updated += updated
+                seeded = _seed_cache_from_jobs(cache, jobs)
+                print(
+                    f"  {len(fetched_jobs)} fetched, {len(jobs)} kept, "
+                    f"{unsupported} unsupported skipped, "
+                    f"+{new} new, {updated} updated, "
+                    f"{seeded} cache seeds",
+                    file=sys.stderr,
+                )
+            except Exception as e:
+                msg = f"simplifyjobs: {e}"
+                errors.append(msg)
+                print(f"  ✗ {msg}", file=sys.stderr)
+
+        if run_yc and (not args.limit or total_new + total_updated < args.limit):
+            print("→ aggregator: Y Combinator jobs...", file=sys.stderr)
+            try:
+                since = date.today() - timedelta(days=getattr(args, "yc_days", 45))
+                yc_jobs, stats, yc_errors = aggregators.yc_jobs.discover(
+                    client,
+                    since=since,
+                    keep_posting=lambda p: (
+                        (existing_ids is None or f"yc:{p.job_id}" not in existing_ids)
+                        and bool(TECHNICAL_TITLE.search(p.slug_title))
+                        and not title_exclusion_match(p.slug_title, profile)
+                    ),
+                    keep_job=lambda job: _yc_fits(job, profile),
+                )
+                jobs = _freshest_within_limit(
+                    yc_jobs, written=total_new + total_updated, limit=args.limit,
+                    existing_ids=existing_ids, profile=profile,
+                )
+                new, updated = repo.upsert(jobs)
+                if existing_ids is not None:
+                    existing_ids.update(job.id for job in jobs)
+                total_new += new
+                total_updated += updated
+                print(
+                    f"  {stats['listed']} listed, {stats['recent']} recent, "
+                    f"{stats['fetched']} fetched, {stats['kept']} fit, {len(jobs)} kept, "
+                    f"+{new} new, {updated} updated, {len(yc_errors)} page errors",
+                    file=sys.stderr,
+                )
+            except Exception as e:
+                msg = f"yc_jobs: {e}"
+                errors.append(msg)
+                print(f"  ✗ {msg}", file=sys.stderr)
 
         if run_broad and (not args.limit or total_new + total_updated < args.limit):
             ttl_hours = float(os.environ.get("BROAD_SEARCH_TTL_HOURS", "6"))

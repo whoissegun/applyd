@@ -99,6 +99,12 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="override SEARCH_PROVIDER env var")
     p_disc.add_argument("--no-broad", action="store_true",
                         help="skip the broad-search aggregator this run")
+    p_disc.add_argument("--no-yc", action="store_true",
+                        help="skip Y Combinator startup jobs this run")
+    p_disc.add_argument("--yc-only", action="store_true",
+                        help="only pull Y Combinator startup jobs this run")
+    p_disc.add_argument("--yc-days", type=int, default=45,
+                        help="YC postings updated within this many days (default 45)")
     p_disc.add_argument(
         "--new-only", action="store_true",
         help="exclude stored job IDs before applying the discovery limit",
