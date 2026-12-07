@@ -354,6 +354,20 @@ _SNAPSHOT_JS = r"""() => {
             const leverQuestion = el.closest('li.application-question');
             questionEl = leverQuestion?.querySelector('.application-label') || null;
         }
+        if (!questionEl && inputType === 'radio' && option && el.getAttribute('name')) {
+            // Bare radio groups (Work at a Startup custom questions) keep the
+            // prompt in a plain sibling paragraph above the group, with no
+            // fieldset, legend, or aria link.
+            const groupName = el.getAttribute('name');
+            let scope = el.parentElement;
+            for (let depth = 0; depth < 4 && scope && !questionEl; depth++, scope = scope.parentElement) {
+                if (scope.querySelectorAll(`input[type="radio"][name="${CSS.escape(groupName)}"]`).length < 2) continue;
+                for (const child of scope.children) {
+                    if (child.querySelector('input, textarea, select, button')) break;
+                    if ((child.innerText || '').trim()) { questionEl = child; break; }
+                }
+            }
+        }
         let question = (questionEl?.innerText || '').trim();
         // A standalone privacy acknowledgement has no separate prompt: its
         // wrapping label is both the question and the checkbox option.
@@ -393,7 +407,12 @@ _SNAPSHOT_JS = r"""() => {
                          labelText.includes('*') ||
                          labelText.includes('(required)') ||
                          labelText.includes('required)') ||
-                         (questionEl?.className || '').toString().toLowerCase().includes('required');
+                         (questionEl?.className || '').toString().toLowerCase().includes('required') ||
+                         // A minimum-length rule makes an unmarked field required
+                         // (Work at a Startup: "Please write at least 50 characters.").
+                         Number(el.getAttribute('minlength') || 0) > 0 ||
+                         /\bat least \d+ characters\b/i.test((el.getAttribute('aria-describedby') || '')
+                             .split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' '));
         el.setAttribute('data-applyd-required', required ? 'true' : 'false');
 
         // React comboboxes (Greenhouse country/school/degree, react-select)

@@ -785,6 +785,16 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         if named:
             local = named in {city, region, country}
             return _result(options, local, "current_location", "compared named place with structured residence")
+    # "Are you located in Toronto? This is an in-person/hybrid role" asks where
+    # the candidate lives now. The onsite wording must not turn it into a
+    # willingness question; an unrecognized place goes to review.
+    if (re.search(r"\bare you (?:currently )?(?:located|based) in\b", text)
+            and not re.search(r"\b(?:willing|open|able) to relocat|\bor (?:willing|open|ready|able) to\b|\bif not\b", text)):
+        named = next((place for place in ("canada", "ottawa", "toronto", "london", "seoul", "burlington", "rowayton", "san francisco bay area") if place in text), None)
+        if named:
+            return _result(options, named in {city, region, country}, "current_location",
+                           "compared named place with structured residence")
+        return _review(options, "current_location", "named place is not one the resolver can compare")
 
     if "plan to work remotely" in text:
         value = profile.get("remote_work_plan")

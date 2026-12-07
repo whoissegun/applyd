@@ -77,3 +77,37 @@ class ScriptLinkSnapshotTests(unittest.TestCase):
         finally:
             browser.close()
             pw.stop()
+
+
+WAAS_DIALOG = """
+<div role="dialog">
+  <div><label for="apply-message">Your message</label>
+    <textarea id="apply-message" aria-describedby="apply-message-hint"></textarea>
+    <p id="apply-message-hint">Please write at least 50 characters.</p></div>
+  <div><p>Are you located in Exampleville? This is an in-person/hybrid role *</p>
+    <div><label><input type="radio" name="custom_q_1">Yes</label>
+         <label><input type="radio" name="custom_q_1">No</label></div></div>
+  <button type="button">Close</button><button type="button" disabled>Send</button>
+</div>
+"""
+
+
+class WaasDialogSnapshotTests(unittest.TestCase):
+    def test_message_required_and_radio_question_recovered(self) -> None:
+        try:
+            from playwright.sync_api import sync_playwright
+            pw = sync_playwright().start()
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+        except Exception as exc:  # pragma: no cover
+            raise unittest.SkipTest(f"Chrome unavailable: {exc}")
+        try:
+            from applyd.apply.tools import snapshot
+            page = browser.new_page()
+            page.set_content(WAAS_DIALOG)
+            out = snapshot(page)
+            self.assertIn("[textarea/textarea *] 'Your message'", out)
+            self.assertIn("Are you located in Exampleville?", out)
+            self.assertIn("— No", out)
+        finally:
+            browser.close()
+            pw.stop()

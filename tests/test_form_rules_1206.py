@@ -9,6 +9,7 @@ PROFILE = {
     "expected_grad_date": "2027-04",
     "education": {"degree": "Bachelor of Computer Science", "currently_student": True},
     "employment_preferences": {"willing_to_relocate": True, "willing_to_work_onsite": True},
+    "address_city": "Ottawa", "address_region": "Ontario", "address_country": "Canada",
     "resume_facts": {"experience": [{"company": "A", "title": "Software Engineer Intern"}]},
 }
 YES_NO = {"y": "Yes", "n": "No"}
@@ -35,6 +36,18 @@ class FormRulesTests(unittest.TestCase):
     def test_degree_and_experience_conjunction_still_reviews(self) -> None:
         q = "Do you have a bachelor's degree and have 3+ years of experience?"
         self.assertNotEqual(resolve_question(q, PROFILE, YES_NO).choice, "y")
+
+    def test_located_in_other_city_is_not_onsite_willingness(self) -> None:
+        q = "Are you located in Toronto? This is an in-person/hybrid role"
+        answer = resolve_question(q, PROFILE, YES_NO)
+        self.assertEqual((answer.choice, answer.predicate), ("n", "current_location"))
+
+    def test_located_in_home_city(self) -> None:
+        self.assertEqual(resolve_question("Are you located in Ottawa? In-person role", PROFILE, YES_NO).choice, "y")
+
+    def test_located_in_unknown_city_reviews(self) -> None:
+        answer = resolve_question("Are you located in Austin? This is an onsite role", PROFILE, YES_NO)
+        self.assertNotIn(answer.choice, {"y", "n"})
 
 
 if __name__ == "__main__":
