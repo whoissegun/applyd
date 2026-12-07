@@ -891,6 +891,18 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
             if list(windows.values()).count(windows[soonest]) == 1:
                 return DeterministicAnswer(soonest, "relocation_timeline", rendered[soonest],
                                            "can relocate immediately; soonest offered window")
+    # "Please select your top preferred location": a candidate who relocates
+    # anywhere has no preference, so take the posting's first-listed office.
+    if re.search(r"\b(?:top|most) preferred (?:office |work )?location\b|^(?:please )?select your preferred location\b"
+                 r"|\b(?:indicate|select|choose) your preferred (?:[\w']+ )?office(?: location)?\b", text):
+        prefs = profile.get("employment_preferences") or {}
+        rendered = _options(options)
+        if prefs.get("willing_to_relocate") is True and rendered:
+            first_job_place = _norm(re.split(r"[;|]", job_locations[0])[0]) if job_locations else ""
+            listed = [k for k, label in rendered.items() if _norm(label) and _norm(label) in first_job_place]
+            choice = listed[0] if listed else next(iter(rendered))
+            return DeterministicAnswer(choice, "preferred_location", rendered[choice],
+                                       "relocates anywhere; posting's first-listed office")
     preference_patterns = (
         (("relocat",), "willing_to_relocate"),
         (("onsite", "on site", "in person", "in office", "work from our", "come in if needed", "working out of our"), "willing_to_work_onsite"),
@@ -898,8 +910,10 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         (("work remotely", "work remote", "plan to work remotely"), "willing_to_work_remote"),
         (("travel for work",), "willing_to_travel"),
     )
+    office_onsite = re.search(
+        r"\bwork (?:from|out of|at|in) (?:the|our|one of (?:our|the|[\w']+)) (?:[\w,']+ ){0,4}offices?\b", text)
     for terms, key in preference_patterns:
-        if any(term in text for term in terms):
+        if any(term in text for term in terms) or (key == "willing_to_work_onsite" and office_onsite):
             if key == "willing_to_relocate" and any(
                     phrase in text for phrase in ("relocation assistance", "relocation help")):
                 continue
@@ -959,6 +973,17 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         matches = any(level in _norm(degree) for level in levels)
         # Naming the enrolled degree does not establish that it was earned.
         # Future/compound qualification questions need their own grounded rule.
+        # "a bachelor's degree ... or equivalent practical experience
+        # (internships, co-ops, ...)": the named alternative is met by the
+        # internships on the source resume while the degree is in progress.
+        if matches and re.search(r"\bor equivalent (?:practical |work )?experience\b", text) \
+                and re.search(r"\bintern|\bco op", text) and "and have" not in text:
+            experience = ((profile.get("resume_facts") or {}).get("experience") or [])
+            interns = [e for e in experience if isinstance(e, Mapping)
+                       and "intern" in _norm(e.get("title") or "")]
+            if interns:
+                return _result(options, True, "degree_or_internship_experience",
+                               f"pursuing {degree}; {len(interns)} internships satisfy the stated alternative")
         if re.search(r"\b(?:by|before|upon|will|equivalent|experience|and have)\b", text):
             return _review(options, "degree_level", "compound or future degree requirement needs review")
         if re.search(r"\b(?:pursuing|enrolled|studying|working toward)\b", text):
@@ -1005,17 +1030,6 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         if experience:
             return _result(options, len(interns) >= minimum, "internships_completed",
                            f"{len(interns)} internship roles on the source resume")
-    # "Please select your top preferred location": a candidate who relocates
-    # anywhere has no preference, so take the posting's first-listed office.
-    if re.search(r"\b(?:top|most) preferred (?:office |work )?location\b|^(?:please )?select your preferred location\b", text):
-        prefs = profile.get("employment_preferences") or {}
-        rendered = _options(options)
-        if prefs.get("willing_to_relocate") is True and rendered:
-            first_job_place = _norm(re.split(r"[;|]", job_locations[0])[0]) if job_locations else ""
-            listed = [k for k, label in rendered.items() if _norm(label) and _norm(label) in first_job_place]
-            choice = listed[0] if listed else next(iter(rendered))
-            return DeterministicAnswer(choice, "preferred_location", rendered[choice],
-                                       "relocates anywhere; posting's first-listed office")
     # GPA bands on a 4.0 scale from a different-scale GPA, when the profile
     # explicitly allows linear conversion.
     if re.search(r"\bgpa\b|grade point average", text) and not set(_options(options)) <= {"yes", "no", "review"}:

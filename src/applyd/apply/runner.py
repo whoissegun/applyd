@@ -42,7 +42,7 @@ DEFAULT_MODEL = "moonshotai/kimi-k2.6"
 # Pilot evidence: routine successful forms finish in 7-18 model turns, and 10
 # of 11 successful attempts finished by turn 24. Runs beyond that were mostly
 # captcha/control loops. Override only for a deliberately inspected long form.
-MAX_TURNS = int(os.environ.get("APPLYD_APPLY_MAX_TURNS", "25"))
+MAX_TURNS = int(os.environ.get("APPLYD_APPLY_MAX_TURNS", "35"))
 # Hard wall-clock ceiling per apply. MAX_TURNS bounds LLM round-trips but not
 # a single blocking browser call: sync-Playwright `evaluate` has no timeout,
 # so a silently-dead Bright Data CDP socket hangs the call — and the whole
