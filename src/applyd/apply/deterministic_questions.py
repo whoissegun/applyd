@@ -286,6 +286,67 @@ def _result(options: Mapping[str, str] | Sequence[Mapping[str, Any]], value: Any
     return DeterministicAnswer(choice, predicate, value, reason)
 
 
+# Major places named in "are you based in X?" questions, with their country.
+# Unlisted places stay in review rather than being guessed.
+_NAMED_PLACES = {
+    "canada": "canada", "ottawa": "canada", "toronto": "canada", "vancouver": "canada",
+    "montreal": "canada", "calgary": "canada", "waterloo": "canada", "kitchener": "canada",
+    "edmonton": "canada", "burlington": "", "london": "", "seoul": "south korea",
+    "rowayton": "united states", "san francisco bay area": "united states",
+    "san francisco": "united states", "new york city": "united states", "new york": "united states",
+    "nyc": "united states", "pittsburgh": "united states", "seattle": "united states",
+    "boston": "united states", "austin": "united states", "chicago": "united states",
+    "los angeles": "united states", "denver": "united states", "atlanta": "united states",
+    "miami": "united states", "washington dc": "united states", "washington d c": "united states",
+    "dallas": "united states", "houston": "united states", "philadelphia": "united states",
+    "san diego": "united states", "san jose": "united states", "palo alto": "united states",
+    "mountain view": "united states", "menlo park": "united states", "nashville": "united states",
+    "brooklyn": "united states", "raleigh": "united states", "salt lake city": "united states",
+    "phoenix": "united states", "minneapolis": "united states", "detroit": "united states",
+    "united states": "united states", "usa": "united states",
+}
+
+
+_LEGACY_NAMED_PLACES = ("canada", "ottawa", "toronto", "london", "seoul", "burlington", "rowayton",
+                        "san francisco bay area")
+
+
+def _named_place_is_local(text: str, city: str | None, region: str | None, country: str | None) -> bool | None:
+    """True/False when the first named place is known; None leaves it to review."""
+    hits = sorted(((text.find(name), -len(name), name) for name in _NAMED_PLACES
+                   if re.search(rf"(?<![a-z]){re.escape(name)}(?![a-z])", text)), key=lambda hit: hit[:2])
+    if not hits:
+        return None
+    if any(name in {city, region, country} for _pos, _len, name in hits):
+        return True  # "Toronto or Ottawa": any local place answers yes
+    named = hits[0][2]
+    place_country = _NAMED_PLACES[named]
+    if place_country and country and place_country != country:
+        return False
+    # Same country, different listed city (Toronto vs Ottawa) is not local;
+    # an ambiguous name ("london", "burlington") keeps the old exact compare.
+    return False if place_country or named not in {"london", "burlington"} else named in {city, region, country}
+
+
+_RESIDENCE_TIMEZONES = {
+    "ontario": "eastern", "quebec": "eastern", "new york": "eastern", "massachusetts": "eastern",
+    "british columbia": "pacific", "california": "pacific", "washington": "pacific",
+    "alberta": "mountain", "colorado": "mountain", "manitoba": "central",
+    "saskatchewan": "central", "texas": "central", "illinois": "central",
+    "nova scotia": "atlantic", "new brunswick": "atlantic", "prince edward island": "atlantic",
+}
+_TIMEZONE_PATTERNS = {
+    "eastern": r"\beastern\b|\be[sd]?t\b|\b(?:utc|gmt) ?5\b|new york|toronto",
+    "pacific": r"\bpacific\b|\bp[sd]?t\b|\b(?:utc|gmt) ?[78]\b|los angeles|vancouver",
+    "mountain": r"\bmountain\b|\bm[sd]?t\b|\b(?:utc|gmt) ?[67]\b|denver|edmonton",
+    "central": r"\bcentral\b|\bc[sd]?t\b|\b(?:utc|gmt) ?[56]\b|chicago|winnipeg",
+    "atlantic": r"\batlantic\b|\ba[sd]?t\b|halifax",
+}
+_TIMEZONE_TEXT = {"eastern": "Eastern Time (ET)", "pacific": "Pacific Time (PT)",
+                  "mountain": "Mountain Time (MT)", "central": "Central Time (CT)",
+                  "atlantic": "Atlantic Time (AT)"}
+
+
 def _bind_gpa_band(rendered: Mapping[str, str], gpa: float) -> str | None:
     """Unique band containing ``gpa`` ("3.6 - 4.0", "3.0 or under", "3.5+")."""
     matches = []
@@ -358,7 +419,7 @@ def _location_regions(profile: Mapping[str, Any], job_locations: Sequence[str]) 
         return ["US"]
     if raw and all(_norm(str(place)) in _US_STATE_NAMES for place in raw):
         return ["US"]
-    text = " | ".join(map(str, raw))
+    text = re.sub(r"\bD\.\s?C\.?", "DC", " | ".join(map(str, raw)))
     if re.search(
         r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|"
         r"MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|"
@@ -374,6 +435,13 @@ def _location_regions(profile: Mapping[str, Any], job_locations: Sequence[str]) 
         regions.append("US")
     if not regions and any(place in normalized for place in ("ontario", "ottawa", "toronto")):
         regions.append("CA")
+    if not regions:
+        countries = {country for name, country in _NAMED_PLACES.items()
+                     if country and re.search(rf"(?<![a-z]){re.escape(name)}(?![a-z])", normalized)}
+        if countries == {"united states"}:
+            regions.append("US")
+        elif countries == {"canada"}:
+            regions.append("CA")
     return regions
 
 
@@ -780,19 +848,61 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         value = profile.get("address_country") or country
         return _result(options, value, "anticipated_work_country", "structured residence and remote-work country") \
             if value else _review(options, "anticipated_work_country", "work country missing")
+    # "This role can be based in either NYC or SF. Are you located in one of
+    # these cities, open to relocating, or ... remote?" with one option per
+    # city ("I live in / am willing to relocate to NY"). A candidate willing
+    # to relocate anywhere takes the job's own city when the posting names
+    # exactly one of them, otherwise the first city offered.
+    rendered_relocation = _options(options)
+    city_choices = [key for key, label in rendered_relocation.items()
+                    if re.search(r"\b(?:willing|open|happy) to relocate to\b|\brelocat\w* to\b", _norm(label))
+                    and not re.search(r"\b(?:not|unable|cannot|can t|won t|remote)\b", _norm(label))]
+    if len(city_choices) > 1 and re.search(r"\brelocat", text) and _preference(profile, "willing_to_relocate") is True:
+        posted = " ".join(_norm(str(loc)) for loc in job_locations or [])
+        aliases = {"ny": ("new york", "nyc", "brooklyn"), "nyc": ("new york", "nyc", "brooklyn"),
+                   "sf": ("san francisco", "sf"), "la": ("los angeles",)}
+        def _named(label: str) -> str:
+            return re.split(r"\brelocat\w* to\b", _norm(label))[-1].strip()
+        own = [key for key in city_choices
+               if posted and any(alias in posted for alias in aliases.get(_named(rendered_relocation[key]),
+                                                                          (_named(rendered_relocation[key]),)))]
+        choice = own[0] if len(own) == 1 else city_choices[0]
+        return DeterministicAnswer(choice, "willing_to_relocate", rendered_relocation[choice],
+                                   "willing to relocate anywhere; offered city option")
+    # "Which timezone are you currently located in?" is answered from the
+    # structured residence region, never guessed.
+    if re.search(r"\btime ?zones?\b", text) and re.search(r"\b(?:located|based|live|reside|currently|which|what)\b", text) \
+            and not re.search(r"\b(?:willing|able|overlap|comfortable|hours|work (?:in|across|with))\b", text):
+        zone = _RESIDENCE_TIMEZONES.get(region or "")
+        if not zone:
+            return _review(options, "current_location", "residence time zone is not encoded")
+        rendered = _options(options)
+        if not rendered or set(rendered) <= {"yes", "no", "review"}:
+            return DeterministicAnswer("text", "current_location", _TIMEZONE_TEXT[zone],
+                                       "structured residence region time zone")
+        matches = [key for key, label in rendered.items() if re.search(_TIMEZONE_PATTERNS[zone], _norm(label))]
+        if len(matches) == 1:
+            return DeterministicAnswer(matches[0], "current_location", rendered[matches[0]],
+                                       "structured residence region time zone")
+        return _review(options, "current_location", "no unique time-zone option for the residence")
     if re.search(r"\b(?:currently live|do you live in|currently based|currently reside|commut\w*|commuting distance)\b", text):
-        named = next((place for place in ("canada", "ottawa", "toronto", "london", "seoul", "burlington", "rowayton", "san francisco bay area") if place in text), None)
-        if named:
-            local = named in {city, region, country}
+        local = _named_place_is_local(text, city, region, country)
+        rendered_live = _options(options)
+        plain_yes_no = bool(rendered_live) and (set(rendered_live) <= {"yes", "no", "review"} or all(
+            _norm(label) in {"yes", "no", "y", "n", "true", "false"} for label in rendered_live.values()))
+        # Richer options ("Yes — willing to relocate ...") carry relocation
+        # truth that a bare local/not-local answer would discard.
+        if local is not None and (plain_yes_no or any(
+                re.search(rf"(?<![a-z]){re.escape(name)}(?![a-z])", text) for name in _LEGACY_NAMED_PLACES)):
             return _result(options, local, "current_location", "compared named place with structured residence")
     # "Are you located in Toronto? This is an in-person/hybrid role" asks where
     # the candidate lives now. The onsite wording must not turn it into a
     # willingness question; an unrecognized place goes to review.
     if (re.search(r"\bare you (?:currently )?(?:located|based) in\b", text)
             and not re.search(r"\b(?:willing|open|able) to relocat|\bor (?:willing|open|ready|able) to\b|\bif not\b", text)):
-        named = next((place for place in ("canada", "ottawa", "toronto", "london", "seoul", "burlington", "rowayton", "san francisco bay area") if place in text), None)
-        if named:
-            return _result(options, named in {city, region, country}, "current_location",
+        local = _named_place_is_local(text, city, region, country)
+        if local is not None:
+            return _result(options, local, "current_location",
                            "compared named place with structured residence")
         return _review(options, "current_location", "named place is not one the resolver can compare")
 
@@ -1346,6 +1456,17 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
         value = export.get("classification") or ("foreign_person" if export.get("us_person") is False else None)
         return _result(options, value, "export_classification", "structured export classification") if value else _review(options, "export_classification", "export classification missing")
     if "deemed export rule affect" in text:
+        # Employers use this question to screen out nationals of embargoed or
+        # high-restriction (EAR E:1/E:2 and D:1-style) countries. A sole
+        # citizenship outside that set is not affected; anything else (US
+        # persons included, whose answer the wording leaves open) goes to review.
+        restricted = {"CU", "IR", "KP", "SY", "RU", "BY", "CN", "HK", "MO", "VE", "MM",
+                      "AF", "IQ", "LY", "NI", "KH", "SD", "LB", "YE", "ER", "SO", "ZW"}
+        raw = profile.get("citizenships") or []
+        codes = [str(c).strip().upper() for c in raw if str(c).strip()] if isinstance(raw, list) else []
+        if codes and export.get("us_person") is False and not set(codes) & restricted:
+            return _result(options, False, "export_effect",
+                           "citizenship is outside embargoed/high-restriction export country groups")
         return _review(options, "export_effect", "effect on this employer is not encoded")
 
     # Native HTML selects may expose their option text as part of the field's
@@ -1631,6 +1752,17 @@ def resolve_text_question(question: str, profile: Mapping[str, Any], *,
             if _norm(saved_question) == text and isinstance(saved_value, str) and saved_value.strip():
                 return DeterministicAnswer('text', 'saved_exact_answer', saved_value,
                                            'exact saved answer from the profile')
+    # "When do you graduate (or when did you graduate)? Month and year" asks
+    # for exactly the recorded precision; never invent a day.
+    if ("graduat" in text and re.search(r"\bmonth (?:and |& |/ )?year\b", text)
+            and not re.search(r"\bday\b|\bmm\W*dd\b", text)):
+        grad = _get(profile, ("expected_grad_date",), ("education", "expected_graduation"))
+        match = re.fullmatch(r"(20\d{2})-(\d{2})", str(grad or "").strip())
+        if match and 1 <= int(match.group(2)) <= 12:
+            value = f"{date(2000, int(match.group(2)), 1).strftime('%B')} {match.group(1)}"
+            return DeterministicAnswer("text", "education_control", value,
+                                       "structured graduation month and year")
+        return DeterministicAnswer("review", "education_control", None, "graduation month/year missing")
     # "Do you have a work permit or eligibility to work in the UK? If so,
     # please specify your permit or visa type." (free text)
     if (re.search(r"\b(?:work permit|eligib\w*|right to work|authori[sz]\w*)\b", text)

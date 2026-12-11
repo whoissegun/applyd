@@ -3454,6 +3454,15 @@ def submit(page: Page, ref: str, test_mode: bool, verify_ctx: dict | None = None
 
 # ── dispatcher ─────────────────────────────────────────────────────────────
 
+_REQUIRED_TOOL_ARGS: dict[str, tuple[str, ...]] = {
+    "click": ("ref",), "fill": ("ref", "value"), "fill_many": ("fields",),
+    "fill_autocomplete": ("ref", "value"), "click_many": ("refs",), "open_dropdown": ("ref",),
+    "inspect_dropdowns": ("refs",), "pick_option": ("option_ref",),
+    "select_option": ("ref", "value"), "upload_resume": ("ref",),
+    "upload_cover_letter": ("ref", "content"), "submit": ("ref",),
+}
+
+
 def dispatch(
     page: Page, name: str, args: dict[str, Any], *, test_mode: bool,
     verify_ctx: dict | None = None, job_url: str = "", resume_pdf_path: str = "",
@@ -3461,6 +3470,14 @@ def dispatch(
     company: str = "", title: str = "",
     resume_text: str = "", job_locations: list[str] | None = None,
 ) -> str:
+    # A model occasionally calls click with a "refs" list; that is click_many.
+    if name == "click" and "ref" not in args and isinstance(args.get("refs"), list):
+        name = "click_many"
+    # A missing argument is a tool error the model can correct, not a crash
+    # that fails the whole attempt.
+    missing = [key for key in _REQUIRED_TOOL_ARGS.get(name, ()) if key not in args]
+    if missing:
+        return _err(f"{name}: missing required argument(s) {', '.join(missing)}")
     if name == "navigate":
         return navigate(page, job_url)
     if name == "snapshot":

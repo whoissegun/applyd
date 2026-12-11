@@ -46,8 +46,12 @@ class FormRulesTests(unittest.TestCase):
         self.assertEqual(resolve_question("Are you located in Ottawa? In-person role", PROFILE, YES_NO).choice, "y")
 
     def test_located_in_unknown_city_reviews(self) -> None:
-        answer = resolve_question("Are you located in Austin? This is an onsite role", PROFILE, YES_NO)
+        answer = resolve_question("Are you located in Kanata? This is an onsite role", PROFILE, YES_NO)
         self.assertNotIn(answer.choice, {"y", "n"})
+
+    def test_located_in_known_other_city_is_no(self) -> None:
+        answer = resolve_question("Are you located in Austin? This is an onsite role", PROFILE, YES_NO)
+        self.assertEqual(answer.choice, "n")
 
 
 if __name__ == "__main__":

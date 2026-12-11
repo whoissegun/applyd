@@ -486,6 +486,40 @@ class JevPlanner:
                     places = places[:int(cap.group(1) or cap.group(2))]
                 if places:
                     multi_values, multi_predicate = places, 'open_locations_multi'
+        elif (sum(bool(re.search(r'\b(?:friend|linkedin|recruiter|career fair|angellist|indeed|glassdoor|'
+                                    r'advertisement|referral|job board|press|article|careers? (?:page|site)|website)\b',
+                                    str(option.get('label', '')).casefold())) for option in options) >= 3
+                and (not question_key or re.search(r'\b(?:hear|check all|select all|source|find)\b', question_key))
+                and profile.get('referral_source')):
+            # "How did you hear about us" rendered as a checkbox list: tick the
+            # option naming the recorded source, else the form's own "Other".
+            source = re.sub(r'[^a-z0-9]+', ' ', str(profile['referral_source']).casefold()).strip()
+            exact = [str(option.get('label', '')) for option in options
+                     if re.sub(r'[^a-z0-9]+', ' ', str(option.get('label', '')).casefold()).strip() == source]
+            other = [str(option.get('label', '')) for option in options
+                     if re.fullmatch(r'\s*other\b.*', str(option.get('label', '')), re.I)]
+            if exact or len(other) == 1:
+                multi_values, multi_predicate = (exact or other)[:1], 'referral_source_multi'
+        elif re.search(r'\b(?:internship|co ?op|work) terms?\b', question_key) and re.search(r'\bavailable\b', question_key):
+            # "Which internship terms are you available for?": only terms that
+            # start after the candidate's recorded graduation month.
+            from .deterministic_questions import graduation_start_date
+            start = graduation_start_date(profile)
+            if start is not None:
+                season_month = {'winter': 1, 'spring': 5, 'summer': 6, 'fall': 9, 'autumn': 9}
+                chosen = []
+                for option in options:
+                    label = str(option.get('label', ''))
+                    term = re.search(r'\b(winter|spring|summer|fall|autumn)\b\D*(20\d{2})(?:\s*[-/]\s*(\d{2,4}))?', label, re.I)
+                    if not term:
+                        continue
+                    season, year = term.group(1).casefold(), int(term.group(2))
+                    if season == 'winter' and term.group(3):
+                        year += 1  # "Winter 2026-27" begins in January 2027
+                    if (season != 'spring' and (year, season_month[season]) > (start.year, start.month)):
+                        chosen.append(label)
+                if chosen:
+                    multi_values, multi_predicate = chosen, 'available_terms_multi'
         elif (group.get('required') and len(options) == 1
                 and re.search(r'\b(?:safe sender|spam|junk)\b', question_key)
                 and not re.search(r'\b(?:agree|consent|certif\w*|attest|authori[sz]\w*|terms)\b', question_key)):
