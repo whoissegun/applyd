@@ -1605,6 +1605,32 @@ class ApplyToolBindingTests(unittest.TestCase):
         }}
         self.assertIn("mixed-jurisdiction", _profile_click_guard(page, "r1", profile) or "")
 
+    def test_saved_exact_answer_settles_mixed_jurisdiction_question(self) -> None:
+        question = "Are you legally authorized to work in the U.S. or Canada?*"
+        profile = {
+            "work_authorization": {
+                "US": {"authorized": False, "requires_sponsorship": True},
+                "CA": {"authorized": True, "requires_sponsorship": False},
+            },
+            "historical_application_answers": {
+                "Are you legally authorized to work in the U.S. or Canada?": True,
+            },
+        }
+        for option, blocked in (("Yes", False), ("No", True)):
+            page = MagicMock()
+            locator = MagicMock()
+            page.locator.return_value.first = locator
+            locator.get_attribute.side_effect = lambda name, option=option: {
+                "data-applyd-question": question,
+                "data-applyd-option": option,
+                "data-applyd-label": f"{question} — {option}",
+            }.get(name)
+            result = _profile_click_guard(page, "r1", profile)
+            if blocked:
+                self.assertIn("contradicts the saved answer", result or "")
+            else:
+                self.assertIsNone(result)
+
     def test_interview_recording_consent_requires_explicit_profile_value(self) -> None:
         page = MagicMock()
         locator = MagicMock()

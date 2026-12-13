@@ -395,9 +395,17 @@ _SNAPSHOT_JS = r"""() => {
             const hint = (el.id || el.getAttribute('name') || '').replace(/[_-]+/g, ' ').trim();
             if (hint && !/^input files input/i.test(hint)) label = `${hint} — ${label}`;
         }
-        label = label.trim().slice(0, 180);
-        el.setAttribute('data-applyd-label', label.slice(0, 300));
-        if (question) el.setAttribute('data-applyd-question', question.slice(0, 300));
+        // Greenhouse's work-history block reuses the education labels
+        // ("Start date month", "End date year"). Name the section so the
+        // employment dates are never answered with education dates.
+        if (el.closest('.employment--container') && label && !/^employment\b/i.test(label.trim())) {
+            label = `Employment ${label.trim().charAt(0).toLowerCase()}${label.trim().slice(1)}`;
+        }
+        // Long legal/relocation questions must survive whole: saved answers
+        // match on the exact question text, so a cut label never matches.
+        label = label.trim().slice(0, 400);
+        el.setAttribute('data-applyd-label', label);
+        if (question) el.setAttribute('data-applyd-question', question.slice(0, 400));
         if (semanticOption) el.setAttribute('data-applyd-option', semanticOption.slice(0, 120));
 
         // Required detection: native, ARIA, or label text containing "*" or "(required)"
@@ -1779,6 +1787,19 @@ def _date_profile_guard(
         return None
     field = _normalize_option_text(label)
     chosen = _normalize_option_text(value)
+    # Greenhouse work-history dates ("Employment start date month") are past
+    # facts, not job-start availability: they must equal the saved answer.
+    if re.fullmatch(r"employment (?:start|end) date (?:month|year)", field):
+        answers = profile.get("historical_application_answers") or {}
+        saved = next((v for k, v in answers.items() if isinstance(v, str)
+                      and _normalize_option_text(str(k)) == field), None) \
+            if isinstance(answers, dict) else None
+        if saved is not None and _normalize_option_text(saved) == chosen:
+            return None
+        return _err(
+            f"date selection blocked: work-history date {value!r} is not the "
+            "saved answer for this field"
+        )
     selected = _month_year(value)
     expected_raw = str(profile.get("expected_grad_date") or "").strip()
     expected = _month_year(expected_raw)
@@ -2073,6 +2094,20 @@ def _select_profile_guard(
                 "the structured profile; send to review"
             )
     desired = _normalize_option_text(value)
+    # A relocation question answered "No" / "not willing to relocate"
+    # contradicts a profile that says the candidate will relocate anywhere.
+    if (
+        re.search(r"\brelocat", question)
+        and (profile.get("employment_preferences") or {}).get("willing_to_relocate") is True
+        and (
+            desired in {"no", "false"}
+            or re.search(r"\b(?:not|unwilling|unable)\b.{0,20}\brelocat", desired)
+        )
+    ):
+        return _err(
+            f"select_option {ref}: profile says willing to relocate; refused "
+            f"contradictory option {value!r}"
+        )
     if immigration_authorization_required_question(question) and not re.search(r'\bsponsor', question):
         answer = resolve_question(question, profile, {'yes': 'Yes', 'no': 'No'},
                                   job_locations=job_locations or ())
@@ -2509,6 +2544,21 @@ def _select_profile_guard(
     ))
     legal_question = authorization_question or sponsorship_question
 
+    # The user's own answer to this exact question wins over region
+    # inference: it is an explicit attestation, not a guess about the
+    # job's country. It still has to agree with the option being picked.
+    if legal_question:
+        saved = _historical_application_answer(profile, question)
+        if isinstance(saved, bool):
+            says_yes = desired in {"yes", "true"} or desired.startswith("yes ")
+            says_no = desired in {"no", "false"} or desired.startswith("no ")
+            if (says_yes and saved) or (says_no and not saved):
+                return None
+            return _err(
+                f"select_option {ref}: refused answer {value!r} that contradicts "
+                "the saved answer to this exact question"
+            )
+
     explicit_regions = _authorization_regions_from_text(legal_context)
     if legal_question and len(explicit_regions) > 1:
         records = profile.get("work_authorization") or {}
@@ -2785,7 +2835,16 @@ def select_option(
                 # into: type the value and pick a real suggestion instead.
                 if "no options rendered" in opened and loc.evaluate(
                         "el => el.tagName === 'INPUT' && el.getAttribute('role') === 'combobox'", timeout=3000):
-                    typed = fill_autocomplete(page, ref, value)
+                    typed_value = value
+                    # Degree typeaheads list levels ("Bachelor's Degree"), so
+                    # the full "Bachelor of Computer Science" filters every
+                    # option out. Type the level and pick the real suggestion.
+                    degree_label = _normalize_option_text(
+                        str(loc.get_attribute("data-applyd-label") or "")).rstrip(" *")
+                    level = re.match(r"\s*(bachelor|master|doctor|associate)", value, re.I)
+                    if re.fullmatch(r"(?:degree|degree type|degree level)", degree_label) and level:
+                        typed_value = level.group(1)
+                    typed = fill_autocomplete(page, ref, typed_value)
                     return typed.replace("fill_autocomplete", "select_option", 1)
                 return opened.replace("open_dropdown", "select_option", 1)
             initial_options = _read_options(page)

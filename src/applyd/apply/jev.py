@@ -87,7 +87,7 @@ DECISIONS_JS = r"""() => {
    group.selected=group.selected || selected;
  }
  return [...groups.values()].filter(g=>!g.selected && (g.options.length>=2 ||
-   (g.kind==='checkbox' && g.required && g.options.length===1 &&
+   ((g.kind==='checkbox' || g.kind==='choice') && g.required && g.options.length===1 &&
      /consent|privacy|agree|acknowledge|i understand|certify|attest|true and (?:correct|complete|accurate)|i confirm/i
        .test(g.question + ' ' + g.options[0].label)))).slice(0,30);
 }"""
@@ -279,7 +279,7 @@ class JevPlanner:
                 # structured residence, picked from real suggestions.
                 if (field.get('select') and re.fullmatch(
                         r'(?:where are you (?:currently )?(?:located|based)|current location|'
-                        r'location|your location|where do you (?:currently )?live)', label)):
+                        r'location|location city|your location|where do you (?:currently )?live)', label)):
                     place = ', '.join(str(profile.get(k)) for k in
                                       ('address_city', 'address_region', 'address_country')
                                       if profile.get(k))

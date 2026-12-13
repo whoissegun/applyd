@@ -614,6 +614,20 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class RelocationVersusResidenceTests(unittest.TestCase):
+    def test_relocation_question_naming_a_city_is_not_a_residence_check(self) -> None:
+        profile = {
+            "address_city": "Ottawa", "address_region": "Ontario", "address_country": "Canada",
+            "employment_preferences": {"willing_to_relocate": True, "willing_to_work_onsite": True},
+        }
+        question = ("This position is required to work out of an office in Montreal, if you do not "
+                    "reside within commutable proximity to the office, are you open to relocatin")
+        answer = resolve_text_question(question, profile, job_locations=["Montreal, QC"],
+                                       company="Example", input_type="text", required=True)
+        self.assertNotEqual(answer and answer.predicate, "current_location")
+        self.assertNotEqual(answer and answer.value, "No")
+
+
 class ImmigrationScopeTests(unittest.TestCase):
     PROFILE = {"work_authorization": {
         "CA": {"authorized": True, "requires_sponsorship": False},

@@ -885,7 +885,10 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
             return DeterministicAnswer(matches[0], "current_location", rendered[matches[0]],
                                        "structured residence region time zone")
         return _review(options, "current_location", "no unique time-zone option for the residence")
-    if re.search(r"\b(?:currently live|do you live in|currently based|currently reside|commut\w*|commuting distance)\b", text):
+    # A question that also asks about relocating is not answered by a bare
+    # "do you live there" comparison: "No" would read as unwilling to move.
+    if (re.search(r"\b(?:currently live|do you live in|currently based|currently reside|commut\w*|commuting distance)\b", text)
+            and not re.search(r"\brelocat", text)):
         local = _named_place_is_local(text, city, region, country)
         rendered_live = _options(options)
         plain_yes_no = bool(rendered_live) and (set(rendered_live) <= {"yes", "no", "review"} or all(
