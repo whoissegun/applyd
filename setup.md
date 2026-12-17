@@ -139,6 +139,11 @@ Review every value yourself, especially:
 - demographic answers and whether you prefer to disclose them;
 - relocation, onsite, travel, salary, and role preferences.
 
+As you apply, forms will ask questions your profile cannot answer. Each one
+stops the run safely. Run `applyd profile-gaps`, then save a true answer in
+`historical_application_answers` (exact question text as the key) or in the
+matching structured field. The next run answers it without the model.
+
 Leave an unknown consequential fact absent so the application enters review.
 Do not ask the agent to guess it. Do not put API keys, passwords, government ID
 numbers, or financial information in `profile.json`.
@@ -334,6 +339,12 @@ applyd discover --limit 1000 --include-unsupported-ats
 
 Rerun `applyd match` after upgrading so previously stored SmartRecruiters rows
 are removed from the active ranking table.
+
+Y Combinator's Work at a Startup postings are pulled by default (`--no-yc` to
+skip, `--yc-only` to pull only them, `--yc-days 45` for how recent). Applying
+there needs you signed in to Work at a Startup in applyd's Chrome profile
+(`applyd browser-login`) and a `waas_message` in `profile.json`; see
+PROFILE_QUESTIONS.md section 14.
 
 For broader web discovery, configure Brave Search or Serper in `.env`:
 

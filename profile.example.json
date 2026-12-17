@@ -5,6 +5,7 @@
   "name_pronunciation": null,
   "email": "jane@example.com",
   "phone": "+1-555-555-5555",
+  "pronouns": null,
   "address_line1": "123 Main Street",
   "address_city": "Ottawa",
   "address_region": "Ontario",
@@ -13,13 +14,18 @@
   "address_country_code": "CA",
   "linkedin_url": "https://www.linkedin.com/in/jane-doe/",
   "github_url": "https://github.com/janedoe",
+  "portfolio_url": null,
   "school": "Carleton University",
   "current_company": null,
   "degree": "Bachelor of Computer Science",
-  "academic_status": {"level": "bachelors", "status": "in_progress"},
+  "academic_status": {
+    "level": "bachelors",
+    "status": "in_progress"
+  },
   "major": "Computer Science",
   "degree_focus_areas": [],
   "expected_grad_date": "2027-04",
+  "earliest_start_date": "immediately",
   "gpa": {
     "value": 9.6,
     "scale": 12,
@@ -27,30 +33,65 @@
     "conversion_policy": "use_original_or_review_if_form_requires_another_scale"
   },
   "citizenships": [],
-  "spoken_languages": ["English"],
+  "spoken_languages": [
+    "English"
+  ],
   "language_proficiency": {},
-  "historical_application_answers": {},
+  "historical_application_answers": {
+    "Have you worked with TypeScript in a production environment?": true,
+    "Employment company name": "Example Corp",
+    "Employment title": "Software Engineer Intern",
+    "Employment start date month": "May",
+    "Employment start date year": "2026",
+    "Employment end date month": "August",
+    "Employment end date year": "2026"
+  },
+  "historical_application_answer_evidence": {},
   "over_18": true,
   "date_of_birth": null,
   "security_clearances": [],
+  "never_held_other_citizenship": null,
+  "previous_employers_may_be_contacted": null,
+  "work_history_notes": {},
+  "computer_vision_research_experience": null,
+  "interview_language_preference": null,
+  "remote_work_plan": null,
+  "referral_source": "Company careers page",
+  "salary_expectation": {
+    "strategy": "use_posted_range_or_negotiable",
+    "fallback": "Negotiable"
+  },
+  "hourly_rate_usd_band": null,
+  "gender": null,
+  "ethnicity": null,
+  "hispanic_latino": null,
+  "veteran_status": null,
+  "disability_status": null,
   "years_professional_experience": 1,
   "experience_counts_as_full_time": null,
   "work_authorization": {
     "CA": {
       "authorized": true,
       "requires_sponsorship": false,
-      "visa_status": "Canadian Work Permit"
+      "visa_status": "Canadian Work Permit",
+      "expires": null
     },
     "US": {
       "authorized": false,
       "requires_sponsorship": true,
-      "visa_status": null
+      "visa_status": null,
+      "sponsorship_route": null
     },
     "UK": {
       "authorized": false,
       "requires_sponsorship": true,
       "visa_status": null,
       "work_permit": false
+    },
+    "EU": {
+      "authorized": false,
+      "requires_sponsorship": true,
+      "visa_status": null
     }
   },
   "background_defaults": {
@@ -80,7 +121,15 @@
   },
   "preferences": {
     "excluded_required_education": [],
-    "allowed_seniority": ["intern", "new_grad", "entry", "mid", "senior", "staff_plus", "manager"],
+    "allowed_seniority": [
+      "intern",
+      "new_grad",
+      "entry",
+      "mid",
+      "senior",
+      "staff_plus",
+      "manager"
+    ],
     "allow_internships": true,
     "excluded_role_families": [],
     "exclude_title_patterns": [],
@@ -93,11 +142,23 @@
       "machine_learning",
       "data"
     ],
-    "preferred_seniority": ["intern", "new_grad", "entry"],
-    "stretch_seniority": ["mid"]
+    "preferred_seniority": [
+      "intern",
+      "new_grad",
+      "entry"
+    ],
+    "stretch_seniority": [
+      "mid"
+    ]
   },
   "employment_preferences": {
-    "employment_types": ["internship", "placement", "new_grad", "full_time", "contract"],
+    "employment_types": [
+      "internship",
+      "placement",
+      "new_grad",
+      "full_time",
+      "contract"
+    ],
     "accept_any_role_option": false,
     "willing_to_relocate": true,
     "relocation_timeline": null,
@@ -133,8 +194,17 @@
     ]
   },
   "writing_style": {
-    "tone": ["human", "warm", "specific"],
-    "avoid": ["em_dash", "AI_sounding_phrasing", "jargon", "generic_cliches"],
+    "tone": [
+      "human",
+      "warm",
+      "specific"
+    ],
+    "avoid": [
+      "em_dash",
+      "AI_sounding_phrasing",
+      "jargon",
+      "generic_cliches"
+    ],
     "creative_opinions_allowed": true,
     "creative_motivation_allowed": true,
     "invented_factual_events_allowed": false
@@ -142,24 +212,31 @@
   "narrative_hooks": [],
   "story_bank": [],
   "outreach": {
-      "enabled": false,
-      "allow_catch_all_emails": false,
-      "subject": "i'll be brief - applied for {role}",
-      "greeting": "hey {first_name}!",
-      "intro": "i'm <Name>, a <year> cs student @ <School>.",
-      "applied": "i just applied for the {role} role. some stuff i've done:",
-      "bullets": [
-          "<Role> at <Company>",
-          "<Role> at <Company>",
-          "<a project, with one concrete result>"
-      ],
-      "closing": [
-          "i like building systems that actually ship and get used, and i think i'd be a great fit.",
-          "if you're open, would love to chat."
-      ],
-      "signoff": "best,",
-      "signature_name": "<Name>",
-      "signature_url": "<your LinkedIn URL>",
-      "fallback_company_line": "i think what you guys do at {company} is really cool."
+    "enabled": false,
+    "allow_catch_all_emails": false,
+    "subject": "i'll be brief - applied for {role}",
+    "greeting": "hey {first_name}!",
+    "intro": "i'm <Name>, a <year> cs student @ <School>.",
+    "applied": "i just applied for the {role} role. some stuff i've done:",
+    "bullets": [
+      "<Role> at <Company>",
+      "<Role> at <Company>",
+      "<a project, with one concrete result>"
+    ],
+    "closing": [
+      "i like building systems that actually ship and get used, and i think i'd be a great fit.",
+      "if you're open, would love to chat."
+    ],
+    "signoff": "best,",
+    "signature_name": "<Name>",
+    "signature_url": "<your LinkedIn URL>",
+    "fallback_company_line": "i think what you guys do at {company} is really cool."
+  },
+  "waas_message": {
+    "greeting": "hey {first_name}!",
+    "fallback_greeting": "hey!",
+    "body": "i'm <Name>, a <year> cs student at <School>. {company_line} <two or three true sentences about what you've built>. would love to chat.",
+    "company_line": "when i saw what you're building at {company} ({one_liner}), i knew i wanted to be part of it.",
+    "fallback_company_line": "i think what you're building at {company} is really cool."
   }
 }

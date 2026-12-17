@@ -89,8 +89,16 @@ review.
 | Greenhouse | Supported | Local Chrome; optional CAPTCHA fallback |
 | Lever | Supported | Bright Data by default for real batch runs |
 | Workable | Supported | Local Chrome; limited pilot coverage |
+| Y Combinator Work at a Startup | Supported (`discover` pulls it by default) | Local Chrome, signed in; sends your fixed `waas_message` to the founder |
 | SmartRecruiters | Excluded by default | Manual-only research with explicit opt-in |
 | Workday and other ATSes | Excluded by default | Manual |
+
+Work at a Startup has no application form: applying sends a message to the
+founder. applyd sends the message you wrote in `profile.json` (`waas_message`),
+changing only the founder's name, the company name, and YC's one-line company
+description. It never follows YC's one-step sign-up link, and Work at a Startup
+allows about five applications a week. Use `--no-yc`, `--yc-only`, and
+`--yc-days` on `applyd discover` to control it.
 
 SmartRecruiters is a known difficult automation platform: repeated pilots across
 independent employers produced no confirmed submissions. applyd therefore does
@@ -179,6 +187,14 @@ Supported role-family values are `software_engineering`, `machine_learning`,
 Role-family exclusions use evidence-grounded extracted facts; title patterns
 are case-insensitive regular expressions for narrower personal rules. After
 changing either setting, rerun `applyd evaluate` and `applyd match`.
+
+Answers you have given once and want reused go in
+`historical_application_answers`, keyed by the exact question text. A saved
+Yes/No answer settles even a legal question that mixes countries, and the guards
+refuse any option that contradicts it. Greenhouse work-history rows read the
+`Employment company name`, `Employment title`, and `Employment start/end date
+month/year` keys. See the "Saved answers" part of
+[PROFILE_QUESTIONS.md](PROFILE_QUESTIONS.md) for the full rules.
 
 Use [PROFILE_QUESTIONS.md](PROFILE_QUESTIONS.md) to build it manually or with
 Codex, Claude Code, Cursor, or another repository-aware coding agent. That guide
@@ -303,6 +319,29 @@ applyd trace <job_id> --compare
 
 Run `applyd <command> --help` for the complete options.
 
+### Recommended habits for real runs
+
+- Run `applyd apply <job_id>` in test mode first, read `applyd trace <job_id>`,
+  and only then rerun with `--test-mode false`.
+- Check your inbox for an earlier application to the same company before
+  applying again; many companies limit how often you can apply.
+- applyd does not retry a failed application automatically. Fix the cause
+  shown in the trace (usually a missing profile answer), then run it again.
+- A CAPTCHA stops the run as `gated:captcha`. Submit that application yourself.
+
+### Outreach after applying
+
+```bash
+applyd outreach --dry-run     # resolve company domains only
+applyd outreach --limit 5     # look up hiring contacts and save Gmail drafts
+```
+
+Outreach fills the `outreach` template in `profile.json`, skips companies whose
+inbox thread already contains a rejection, and only accepts contacts on the
+company's own email domain. It saves drafts and never sends them. Contact lookup
+needs `PARVENU_API_KEY`; saving drafts uses the IMAP settings
+(`APPLYD_IMAP_USER`, `APPLYD_IMAP_PASSWORD`, an app password).
+
 ## Browser behavior
 
 The default apply profile is `data/browser/apply-profile`; retrieval uses the
@@ -405,10 +444,12 @@ starter budget and documents the available hard cost caps.
 | `APPLYD_BROWSER_PROFILE` | No | Persistent application Chrome profile path |
 | `APPLYD_RETRIEVAL_PROFILE` | No | Persistent retrieval Chrome profile path |
 | `APPLYD_TAILOR_CALL_MAX_SECONDS` | No | Whole-request tailoring deadline; defaults to `180` |
-| `APPLYD_APPLY_MAX_TURNS` | No | Application model-turn ceiling; defaults to `25` |
+| `APPLYD_APPLY_MAX_TURNS` | No | Application model-turn ceiling; defaults to `35` |
 | `APPLYD_APPLY_MAX_SECONDS` | No | Secondary application wall-clock ceiling |
 | `APPLYD_IMAP_USER` | No | Mailbox for supported verification-code retrieval |
 | `APPLYD_IMAP_PASSWORD` | No | Mailbox app password |
+| `PARVENU_API_KEY` | No | Hiring-contact lookup for `applyd outreach` |
+| `APPLYD_OUTREACH_MODEL` | No | OpenRouter model for outreach company lines |
 | `BRIGHTDATA_CDP_URL` | No | Full optional Bright Data Browser API WebSocket endpoint |
 | `BRIGHTDATA_*` | No | Alternative Bright Data endpoint components and CAPTCHA fallback |
 
@@ -460,6 +501,10 @@ path is sufficient.
   submissions. It remains available through explicit manual-research opt-in.
 - Lever can remain CAPTCHA-gated even with the optional remote browser.
 - Workday is intentionally outside the automated apply path.
+- Work at a Startup allows about five applications a week; applyd cannot apply
+  past that cap.
+- Pages protected by a CAPTCHA (for example some Greenhouse boards) stop at
+  `gated:captcha` and must be submitted by hand.
 - The LaTeX importer currently targets Jake-style resume structure.
 - The dashboard shows the review queue; resolution and retries remain CLI workflows.
 
