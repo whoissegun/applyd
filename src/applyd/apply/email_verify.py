@@ -103,7 +103,13 @@ def _company_matches(subject: str, company: Optional[str]) -> bool:
     tokens = [t for t in re.split(r"[^a-z0-9]+", company.lower()) if len(t) >= 3]
     if not tokens:
         return True
-    return any(t in subj for t in tokens)
+    if any(t in subj for t in tokens):
+        return True
+    # Board slugs append suffixes the subject lacks ("doordashusa" for
+    # "DoorDash"): accept a subject word of 4+ letters that starts the token.
+    words = {w for w in re.split(r"[^a-z0-9]+", subj) if len(w) >= 4} - {
+        "security", "code", "your", "application", "verification", "verify"}
+    return any(t.startswith(w) for t in tokens for w in words)
 
 
 class ImapCodeReader:

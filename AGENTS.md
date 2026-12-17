@@ -31,6 +31,20 @@ apply through Kimi's bounded browser tool loop.
 - Persist `applied` only after submit confirmation that the model observed in a
   later turn.
 
+## Operating applyd for a user
+
+- Always run test mode and read the trace before a real submission.
+- Before applying, check the user's inbox for an application to the same
+  company in the last 60 days, and skip companies that already replied.
+- Fail fast: do not retry a failed application automatically. Report the cause
+  and fix the profile or code first.
+- Never solve a CAPTCHA, type a password, or send outreach without the user's
+  approval. Outreach is drafted, then sent only when the user says so.
+- When a form asks a question the profile cannot answer, ask the user and save
+  the true answer in `historical_application_answers` (exact question text) or
+  a structured profile field. Never commit `profile.json`, `resume.json`, or
+  `reports/`.
+
 ## Important files
 
 - `src/applyd/local_store.py` — SQLite repositories

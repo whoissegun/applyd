@@ -57,9 +57,16 @@ secrets in the file and do not run a real application.
 ### 3. Education
 
 8. What school do you attend or most recently attended?
-9. What is the exact degree and major/discipline/field of study?
+9. What is the exact degree and major/discipline/field of study? List any
+   explicit degree focus areas or concentrations that may be claimed, such as
+   machine-learning systems; do not infer them from a broad major.
 10. What is the start date and actual or expected graduation date? Use `YYYY-MM`
-    where possible.
+    where possible. While the graduation date is in the future, every job
+    start-date answer anchors on it (the closest offered option). If a
+    graduation dropdown offers no option covering your month, should applyd
+    pick the closest offered date (`application_policy.graduation_date_nearest_option:
+    true`) or send the application to review (`false`, the default)? Picking a
+    date other than your real one can conflict with your transcript.
 11. What is your GPA and its original scale? May it be disclosed? If a form
     requires another scale, may applyd convert it arithmetically, or should the
     application enter review?
@@ -119,6 +126,46 @@ These are consequential legal facts. Unknown answers must go to review.
 28. Are there any employment gaps, reasons for leaving, dismissals,
     non-competes, conflicts, regulated-industry relationships, or government
     employment facts that require a saved truthful answer?
+28a. Has any internship or job on your resume ended, so you are not currently
+    employed? Record it in `work_history_notes` (for example
+    `"acme_internship_ended": true`); notice-period questions are then answered
+    "None — I am not currently employed."
+
+If an application asks a specific Yes/No question about production deployments,
+advertising or ranking systems, feedback optimization, real user traffic, or
+revenue/conversion impact, record your explicitly verified answer in
+`historical_application_answers` using the exact question text as the key and
+a JSON boolean as the value. Leave it out for review if the compound claim is
+not fully supported; a related technology or metric on your resume does not
+answer every part of the question.
+
+#### Saved answers to repeated questions
+
+`historical_application_answers` is the place for any question you have
+answered once and want answered the same way every time. Keys are the exact
+question text; matching ignores case and punctuation, so copy the question as
+the form shows it.
+
+- **Yes/No questions** take a JSON boolean. A saved boolean also settles a
+  legal question that mixes countries (for example "authorized to work in the
+  United States or Canada without sponsorship?"), which applyd otherwise sends
+  to review because your per-country facts disagree. The guard refuses any
+  option that contradicts the saved answer.
+- **Free-text or choice questions** take a string, such as a relocation
+  sentence or "Python".
+- **Greenhouse work-history rows** are labelled `Employment company name`,
+  `Employment title`, `Employment start date month`, `Employment start date
+  year`, `Employment end date month`, and `Employment end date year`. Save your
+  most recent role under those keys. Without them the model may copy your
+  school into the company field, and the date guard blocks any work-history
+  date that is not the saved value.
+
+`historical_application_answer_evidence` may map a question to the resume
+bullet that supports it (`source`, `source_section`, `bullet_id`, `quote`), so a
+reviewer can see why the answer is true.
+
+`applyd profile-gaps` lists the required questions real forms asked that the
+profile could not answer. That list is the best source of new saved answers.
 
 ### 8. Relationships and background defaults
 
@@ -142,25 +189,35 @@ These are consequential legal facts. Unknown answers must go to review.
     be excluded, and which seniority levels are preferred versus acceptable
     stretches? Role-family exclusions are strict personal policy; target
     families only affect ranking.
-35. Are you willing to work onsite, hybrid, and remote? Are you willing to
+35. Are you willing to work onsite, hybrid, and remote? If a form asks whether
+    you have a plan for working remotely (workspace, internet, hours), what is
+    the true Yes/No answer (`remote_work_plan`)? Are you willing to
     follow any required onsite schedule from zero through five office days per
     week, or is there a maximum number of office days you will accept?
 36. Are you willing to relocate and travel? Are there limits on frequency,
     distance, or countries?
 37. Which titles, companies, industries, locations, schedules, or job features
     should always be excluded?
+37a. Which programming language would you choose for a coding interview
+    (`interview_language_preference`)?
 38. Are unpaid programs acceptable? Are there minimum hours, duration, or
-    compensation constraints?
+    compensation constraints? Would you be willing to pursue a Master's degree
+    while working full-time when a role includes that arrangement?
 
 ### 10. Compensation and referral defaults
 
 39. What should applyd do when salary is requested: use the posted range,
-    answer negotiable, use a saved minimum, or enter review?
+    answer negotiable, use a saved minimum, or enter review? applyd reads
+    `salary_expectation` (`{"strategy": "use_posted_range_or_negotiable",
+    "fallback": "Negotiable"}` answers free-text salary fields with
+    "Negotiable"). If contract forms ask for an hourly band, which USD band
+    should be chosen (`hourly_rate_usd_band`, for example `"$50-$74"`)?
 40. If a required form asks how you heard about the job, what fallback order is
     acceptable? Common choices are company careers page, LinkedIn, Indeed, and
     Other.
 41. Should optional referral-source, salary, and free-text questions be skipped?
-42. Should SMS recruiting or marketing consent default to No?
+42. Should optional recruiting/marketing communications (including talent
+    networks, future-job alerts, email, SMS, and WhatsApp) default to No?
 
 ### 11. Demographics
 
@@ -204,6 +261,17 @@ prefer not to say, or skip optional questions.
     result, and the technologies involved?
 60. Are there topics or experiences the agent must never use?
 
+### 14. Messages sent on your behalf
+
+61. Y Combinator's Work at a Startup sends a message to the founder instead of
+    a form. Write the message once in `waas_message`. Only `{first_name}`,
+    `{company}`, and `{one_liner}` change per company; every other word is
+    yours, so the model cannot invent claims. Work at a Startup allows about
+    five applications a week.
+62. Do you want post-application outreach? `outreach` holds the template for
+    `applyd outreach`, which looks up hiring contacts and saves Gmail drafts.
+    It never sends; you review and send each draft yourself.
+
 ## Final approval checklist
 
 Before running `applyd init`, confirm:
@@ -215,8 +283,8 @@ Before running `applyd init`, confirm:
   source resume;
 - language proficiency is not inferred;
 - demographics reflect your choice;
-- role-option, relocation, onsite-frequency, travel, compensation, and
-  exclusion policies are yours;
+- role-option, relocation, onsite-frequency, Master's-study, travel,
+  compensation, and exclusion policies are yours;
 - creative writing is allowed only for opinions and motivation, never factual
   history;
 - unknown consequential facts route to review;

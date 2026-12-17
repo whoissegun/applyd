@@ -34,8 +34,8 @@ together from the command reference below.
   costs, and redacted traces are stored in `data/applyd.sqlite3`.
 - **CLI-first pipeline:** every stage can be run, inspected, and retried
   independently.
-- **Low-cost model usage:** Kimi K2.6 runs through OpenRouter only where natural
-  language interpretation or generation is useful.
+- **Separated model roles:** Jev classifies closed-form application decisions;
+  Kimi K2.6 is limited to navigation and grounded free-form writing.
 - **Local matchmaking:** embeddings and deterministic reranking run on-device.
 - **Grounded tailoring:** Kimi returns structured edits; Python validates source
   IDs and renders LaTeX. The model never writes LaTeX directly.
@@ -48,9 +48,18 @@ together from the command reference below.
 
 ## How it works
 
+Academic filtering is opt-in via the profile. `academic_status` records the
+candidate's current level and enrollment status. Set
+`preferences.excluded_required_education` to `["masters", "doctorate"]` to
+exclude jobs requiring those degrees or enrollment in those programs.
+Verbatim posting evidence is required. Preferred degrees, bachelor-accepted
+alternatives, equivalent-experience routes, and unknown requirements do not
+automatically exclude a job. The rule runs during evaluation and again before
+direct/batch application, including when an older ranking still exists.
+
 ```text
 discover -> enrich/extract -> evaluate -> deduplicate -> match -> verify -> tailor -> apply
-   HTTP      ATS/HTTP/Chrome     rules          rules       local      HTTP     Kimi     Kimi
+   HTTP      ATS/HTTP/Chrome     rules          rules       local      HTTP     Kimi   Jev + Kimi
                  + Kimi                                  vectors             + LaTeX  + Chrome
                                           SQLite
 ```
@@ -80,12 +89,22 @@ review.
 | Greenhouse | Supported | Local Chrome; optional CAPTCHA fallback |
 | Lever | Supported | Bright Data by default for real batch runs |
 | Workable | Supported | Local Chrome; limited pilot coverage |
-| SmartRecruiters | Supported | Routed to human review without model spend |
+| Y Combinator Work at a Startup | Supported (`discover` pulls it by default) | Local Chrome, signed in; sends your fixed `waas_message` to the founder |
+| SmartRecruiters | Excluded by default | Manual-only research with explicit opt-in |
 | Workday and other ATSes | Excluded by default | Manual |
 
-SmartRecruiters is manual-only because repeated pilots across independent
-employers produced no confirmed submissions. It remains searchable and rankable
-so suitable jobs are not lost.
+Work at a Startup has no application form: applying sends a message to the
+founder. applyd sends the message you wrote in `profile.json` (`waas_message`),
+changing only the founder's name, the company name, and YC's one-line company
+description. It never follows YC's one-step sign-up link, and Work at a Startup
+allows about five applications a week. Use `--no-yc`, `--yc-only`, and
+`--yc-days` on `applyd discover` to control it.
+
+SmartRecruiters is a known difficult automation platform: repeated pilots across
+independent employers produced no confirmed submissions. applyd therefore does
+not ingest, rank, or batch-select SmartRecruiters jobs by default. Use
+`applyd discover --include-unsupported-ats` only when you intentionally want
+those postings in the local catalog for manual research.
 
 ## Requirements
 
@@ -169,6 +188,14 @@ Role-family exclusions use evidence-grounded extracted facts; title patterns
 are case-insensitive regular expressions for narrower personal rules. After
 changing either setting, rerun `applyd evaluate` and `applyd match`.
 
+Answers you have given once and want reused go in
+`historical_application_answers`, keyed by the exact question text. A saved
+Yes/No answer settles even a legal question that mixes countries, and the guards
+refuse any option that contradicts it. Greenhouse work-history rows read the
+`Employment company name`, `Employment title`, and `Employment start/end date
+month/year` keys. See the "Saved answers" part of
+[PROFILE_QUESTIONS.md](PROFILE_QUESTIONS.md) for the full rules.
+
 Use [PROFILE_QUESTIONS.md](PROFILE_QUESTIONS.md) to build it manually or with
 Codex, Claude Code, Cursor, or another repository-aware coding agent. That guide
 separates factual answers from preferences, provides a reusable agent prompt,
@@ -220,6 +247,38 @@ applyd trace <job_id>
 applyd profile-gaps
 ```
 
+### Local dashboard
+
+From the cloned project directory, activate the installed environment and start
+the server:
+
+```bash
+source .venv/bin/activate
+applyd dashboard
+```
+
+Opens `http://127.0.0.1:8765` in your browser. Browse confirmed applications,
+submission dates, the resume PDF, and each job's attempt history. Search by
+company, role, or location; filter by date; and switch to the review queue or
+all activity. Dates use your browser's timezone (the activity chart uses UTC).
+Use Refresh history to pick up new CLI results.
+
+The dashboard only reads local data and cannot submit applications. No Node.js,
+frontend build, account, API key, or additional dependencies are required.
+It binds only to localhost. Keep the terminal running; Ctrl+C stops it.
+
+```bash
+applyd dashboard --port 8766 --no-open
+applyd dashboard --db path/to/applyd.sqlite3
+```
+
+New application attempts archive the PDF supplied to the runner under
+`data/application-resumes/`. Its checksum is verified when opened. Older
+applications show their historical resume file with a notice that the original
+version cannot be verified, since earlier tailoring could overwrite that file.
+Missing PDFs are shown as unavailable. Prepared and test runs are never counted
+as confirmed submissions.
+
 Only after reviewing the setup, permit a real submission explicitly:
 
 ```bash
@@ -235,6 +294,13 @@ applyd apply-batch --top 20 --test-mode false
 Batch runs limit jobs per ATS, stop an ATS after repeated platform failures,
 avoid previously attempted cross-source duplicates, and write an atomic JSON
 report under `data/batches/`.
+
+Jev-assisted application handling is the default: Jev classifies profile-bound
+fields and closed-form choices, while Kimi handles navigation and grounded
+free-form writing. Ambiguous, mixed-jurisdiction, or low-confidence decisions
+go to review. The existing OpenRouter key can serve both models; a direct
+TypeSafe key is preferred when configured. The restricted pure-Jev controller
+remains a separate test surface.
 
 ### Useful commands
 
@@ -252,6 +318,29 @@ applyd trace <job_id> --compare
 ```
 
 Run `applyd <command> --help` for the complete options.
+
+### Recommended habits for real runs
+
+- Run `applyd apply <job_id>` in test mode first, read `applyd trace <job_id>`,
+  and only then rerun with `--test-mode false`.
+- Check your inbox for an earlier application to the same company before
+  applying again; many companies limit how often you can apply.
+- applyd does not retry a failed application automatically. Fix the cause
+  shown in the trace (usually a missing profile answer), then run it again.
+- A CAPTCHA stops the run as `gated:captcha`. Submit that application yourself.
+
+### Outreach after applying
+
+```bash
+applyd outreach --dry-run     # resolve company domains only
+applyd outreach --limit 5     # look up hiring contacts and save Gmail drafts
+```
+
+Outreach fills the `outreach` template in `profile.json`, skips companies whose
+inbox thread already contains a rejection, and only accepts contacts on the
+company's own email domain. It saves drafts and never sends them. Contact lookup
+needs `PARVENU_API_KEY`; saving drafts uses the IMAP settings
+(`APPLYD_IMAP_USER`, `APPLYD_IMAP_PASSWORD`, an app password).
 
 ## Browser behavior
 
@@ -355,14 +444,19 @@ starter budget and documents the available hard cost caps.
 | `APPLYD_BROWSER_PROFILE` | No | Persistent application Chrome profile path |
 | `APPLYD_RETRIEVAL_PROFILE` | No | Persistent retrieval Chrome profile path |
 | `APPLYD_TAILOR_CALL_MAX_SECONDS` | No | Whole-request tailoring deadline; defaults to `180` |
-| `APPLYD_APPLY_MAX_TURNS` | No | Application model-turn ceiling; defaults to `25` |
+| `APPLYD_APPLY_MAX_TURNS` | No | Application model-turn ceiling; defaults to `35` |
 | `APPLYD_APPLY_MAX_SECONDS` | No | Secondary application wall-clock ceiling |
 | `APPLYD_IMAP_USER` | No | Mailbox for supported verification-code retrieval |
 | `APPLYD_IMAP_PASSWORD` | No | Mailbox app password |
+| `PARVENU_API_KEY` | No | Hiring-contact lookup for `applyd outreach` |
+| `APPLYD_OUTREACH_MODEL` | No | OpenRouter model for outreach company lines |
 | `BRIGHTDATA_CDP_URL` | No | Full optional Bright Data Browser API WebSocket endpoint |
 | `BRIGHTDATA_*` | No | Alternative Bright Data endpoint components and CAPTCHA fallback |
 
 Keep credentials in `.env`; never commit them.
+For Greenhouse email-code verification, see
+[Optional: email verification codes](setup.md#8-optional-email-verification-codes),
+including Gmail two-step verification and App Password setup.
 
 ## Project layout
 
@@ -402,11 +496,17 @@ path is sufficient.
 ## Known limitations
 
 - ATS markup and anti-automation behavior change without notice.
-- SmartRecruiters is currently manual-only in batch mode.
+- SmartRecruiters is excluded from default discovery, ranking, and batch
+  selection because repeated automation pilots produced no confirmed
+  submissions. It remains available through explicit manual-research opt-in.
 - Lever can remain CAPTCHA-gated even with the optional remote browser.
 - Workday is intentionally outside the automated apply path.
+- Work at a Startup allows about five applications a week; applyd cannot apply
+  past that cap.
+- Pages protected by a CAPTCHA (for example some Greenhouse boards) stop at
+  `gated:captcha` and must be submitted by hand.
 - The LaTeX importer currently targets Jake-style resume structure.
-- The project does not yet include a dashboard for the review queue.
+- The dashboard shows the review queue; resolution and retries remain CLI workflows.
 
 ## License
 
