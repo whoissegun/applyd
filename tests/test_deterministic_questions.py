@@ -25,6 +25,49 @@ class DeterministicQuestionTests(unittest.TestCase):
         self.assertIsNone(resolve_question('Will you not require a visa to work in the US?', profile, options).value)
         self.assertIsNone(resolve_question('Have you ever been denied work authorization in the US?', profile, options).value)
 
+    def test_saved_answer_decides_choice_questions(self):
+        profile = {'historical_application_answers': {
+            'Are you prepared to work at a startup?': 'Yes',
+            'Which office location(s) are you interested in?': 'San Mateo',
+            'Do you have experience working with Pharmaceutical companies (not required)?': False,
+        }}
+        yes_no = {'yes': 'Yes', 'no': 'No'}
+        answer = resolve_question('Are you prepared to work at a startup?', profile, yes_no)
+        self.assertEqual((answer.choice, answer.predicate), ('yes', 'saved_exact_answer'))
+        offices = {'o0': 'London, UK', 'o1': 'New York, NY', 'o2': 'San Mateo, CA', 'o3': 'Singapore'}
+        self.assertEqual(resolve_question('Which office location(s) are you interested in?*',
+                                          profile, offices).choice, 'o2')
+        self.assertEqual(resolve_question(
+            'Do you have experience working with Pharmaceutical companies (not required)?',
+            profile, yes_no).choice, 'no')
+
+    def test_saved_answer_that_binds_nothing_falls_back_to_rules(self):
+        profile = {'historical_application_answers': {'Which office?': 'Tokyo'}}
+        answer = resolve_question('Which office?', profile, {'o0': 'London', 'o1': 'Paris'})
+        self.assertNotIn(answer.choice, {'o0', 'o1'})
+        # An ambiguous saved "Yes" yields to the relocation-aware rule.
+        profile = {'address_city': 'Ottawa', 'address_region': 'Ontario', 'address_country': 'Canada',
+                   'employment_preferences': {'willing_to_work_any_onsite_schedule': True,
+                                              'willing_to_relocate': True},
+                   'historical_application_answers': {
+                       'Can you work from the San Francisco office 3 days per week?': 'Yes'}}
+        options = {'o0': 'Yes, I live locally', 'o1': 'Yes, but I will need to relocate', 'o2': 'No'}
+        self.assertEqual(resolve_question('Can you work from the San Francisco office 3 days per week?',
+                                          profile, options).choice, 'o1')
+
+    def test_onsite_schedule_picks_relocation_option_when_not_local(self):
+        profile = {'address_city': 'Ottawa', 'address_region': 'Ontario', 'address_country': 'Canada',
+                   'employment_preferences': {'willing_to_work_any_onsite_schedule': True,
+                                              'willing_to_relocate': True}}
+        question = ('Are you able to come in to the San Francisco office 3 days per week '
+                    '(Monday, Tuesday, Thursday)?')
+        options = {'o0': 'Yes, I live locally', 'o1': 'Yes, but I will need to relocate',
+                   'o2': 'No. I do not live locally nor do I plan to relocate'}
+        self.assertEqual(resolve_question(question, profile, options).choice, 'o1')
+        local = {**profile, 'address_city': 'San Francisco', 'address_region': 'California',
+                 'address_country': 'United States'}
+        self.assertNotEqual(resolve_question(question, local, options).choice, 'o1')
+
     def test_degree_enrollment_is_not_degree_possession(self):
         profile = {'degree': 'Bachelor of Computer Science', 'major': 'Computer Science',
                    'academic_status': {'level': 'bachelors', 'status': 'in_progress'}}

@@ -16,7 +16,7 @@ from ..eligibility import academic_policy_reasons
 from ..discovery.routing import DEFAULT_EXCLUDED_ATS, detect_ats, preferred_apply_url
 from ..liveness import check_jobs_liveness
 from ..local_store import get_local_store
-from .apply import cmd_apply
+from .apply import cmd_apply, refresh_stored_profile
 from .tailor import cmd_tailor
 
 
@@ -111,6 +111,8 @@ def cmd_apply_batch(args: argparse.Namespace) -> int:
     """Tailor and apply serially, with one CAPTCHA-only Bright Data fallback."""
     load_env()
     store = get_local_store()
+    if not refresh_stored_profile(store, getattr(args, "profile", None)):
+        return 3
     profile_record = store.get_profile()
     ranked = list(
         store.iter_ranked_matches(

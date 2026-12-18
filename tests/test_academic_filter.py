@@ -88,6 +88,20 @@ class AcademicFilterTests(unittest.TestCase):
         store.start_apply_attempt.assert_not_called()
         store.set_evaluation.assert_called_once()
 
+    def test_apply_stores_profile_json_before_reading_profile(self):
+        from applyd.commands.apply import refresh_stored_profile
+        store = Mock()
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'profile.json'
+            path.write_text('{"historical_application_answers": {"Q?": "Yes"}}', encoding='utf-8')
+            self.assertTrue(refresh_stored_profile(store, str(path)))
+            store.set_profile.assert_called_once_with({'historical_application_answers': {'Q?': 'Yes'}})
+            path.write_text('{not json', encoding='utf-8')
+            self.assertFalse(refresh_stored_profile(Mock(), str(path)))
+            missing = Mock()
+            self.assertTrue(refresh_stored_profile(missing, str(Path(folder) / 'absent.json')))
+            missing.set_profile.assert_not_called()
+
     def test_batch_rechecks_academic_filter_despite_stale_eligible_ranking(self):
         evidence = "Master's degree required."
         store = Mock()

@@ -216,6 +216,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     p_apply.add_argument("job_id", help="job id already processed by `applyd tailor`")
     p_apply.add_argument("--model", default="moonshotai/kimi-k2.6")
+    p_apply.add_argument("--profile", default="profile.json",
+                         help="profile JSON to load and store before applying")
     p_apply.add_argument(
         "--test-mode", type=_parse_bool, default=True,
         help="true fills without submitting; false permits a real submit (default true)",
@@ -239,6 +241,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="serially tailor and apply to ranked jobs with CAPTCHA fallback",
     )
     p_batch.add_argument("--top", type=int, default=20)
+    p_batch.add_argument("--profile", default="profile.json",
+                         help="profile JSON to load and store before applying")
     p_batch.add_argument(
         "--first-seen-on",
         help="only apply to jobs first ingested on this YYYY-MM-DD date",

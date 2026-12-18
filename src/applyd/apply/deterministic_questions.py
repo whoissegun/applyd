@@ -31,6 +31,19 @@ def _norm(value: Any) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(value or "").casefold()).split())
 
 
+def _saved_exact_answer(profile: Mapping[str, Any], text: str, *,
+                        kinds: tuple[type, ...] = (bool, str)) -> Any:
+    """The user's saved answer whose question equals ``text`` (normalized)."""
+    saved = profile.get("historical_application_answers")
+    if not isinstance(saved, Mapping):
+        return None
+    for saved_question, value in saved.items():
+        if (_norm(saved_question) == text and isinstance(value, kinds)
+                and (not isinstance(value, str) or value.strip())):
+            return value
+    return None
+
+
 def required_consent_authorized(question: str, profile: Mapping[str, Any], *,
                                 required: bool = False) -> bool:
     """The user's standing permission covers required consent, not fact claims."""
@@ -542,7 +555,11 @@ def _legal(question: str, profile: Mapping[str, Any], options: Any,
     if isinstance(exact_policy, Mapping):
         for saved, value in exact_policy.items():
             if _norm(saved) == text and isinstance(value, (bool, str)):
-                return _result(options, value, "saved_exact_answer", "exact saved question policy")
+                answer = _result(options, value, "saved_exact_answer", "exact saved question policy")
+                # An ambiguous saved value ("Yes" against two "Yes, ..."
+                # options) leaves the structured rules below to decide.
+                if answer.choice and answer.choice != "review":
+                    return answer
         if (text == "do you require authorization to work in the u s or canada"
                 and isinstance(exact_policy.get("combined_us_ca_require_authorization_answer"), bool)):
             return _result(options, exact_policy["combined_us_ca_require_authorization_answer"],
@@ -761,6 +778,14 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
     """
     question = re.split(r"\n\s*[Ss]elect\s*(?:\.\.\.|…)?\s*\n", question, maxsplit=1)[0]
     text = _norm(question)
+    # A user-saved answer for this exact question wins over every derived
+    # rule. If it binds to no unique visible option, the rules below still
+    # get their chance rather than stalling on the saved value.
+    saved = _saved_exact_answer(profile, text)
+    if saved is not None:
+        answer = _result(options, saved, "saved_exact_answer", "exact saved answer from the profile")
+        if answer.choice and answer.choice != "review":
+            return answer
     legal = _legal(question, profile, options, job_locations, form_regions)
     if legal is not None:
         return legal
@@ -1067,6 +1092,18 @@ def resolve_question(question: str, profile: Mapping[str, Any], options: Any, *,
     if "days per week" in text or "each work day" in text or "each week" in text:
         value = _preference(profile, "willing_to_work_any_onsite_schedule")
         if value is True:
+            # "Yes, I live locally" / "Yes, but I will need to relocate": a
+            # non-local candidate who allows relocation takes the latter.
+            rendered_schedule = _options(options)
+            positive = [key for key, label in rendered_schedule.items() if _boolean_label(label) is True]
+            relocating = [key for key in positive if re.search(r"\brelocat", _norm(rendered_schedule[key]))]
+            if len(positive) > 1 and len(relocating) == 1:
+                city, region, country = _profile_location(profile)
+                if (_named_place_is_local(text, city, region, country) is False
+                        and _preference(profile, "willing_to_relocate") is True):
+                    return DeterministicAnswer(relocating[0], "onsite_with_relocation",
+                                               rendered_schedule[relocating[0]],
+                                               "accepts any onsite schedule; not local and allows relocation")
             return _result(options, True, "onsite_schedule", "accepts any onsite schedule")
     if "only accept fully remote" in text:
         onsite = _preference(profile, "willing_to_work_onsite")
@@ -1749,12 +1786,10 @@ def resolve_text_question(question: str, profile: Mapping[str, Any], *,
     text = _norm(question)
     # A user-saved answer for this exact question wins (also for comboboxes,
     # which reach this resolver rather than the closed-question one).
-    saved = profile.get("historical_application_answers")
-    if isinstance(saved, Mapping):
-        for saved_question, saved_value in saved.items():
-            if _norm(saved_question) == text and isinstance(saved_value, str) and saved_value.strip():
-                return DeterministicAnswer('text', 'saved_exact_answer', saved_value,
-                                           'exact saved answer from the profile')
+    saved_value = _saved_exact_answer(profile, text, kinds=(str,))
+    if saved_value is not None:
+        return DeterministicAnswer('text', 'saved_exact_answer', saved_value,
+                                   'exact saved answer from the profile')
     # "When do you graduate (or when did you graduate)? Month and year" asks
     # for exactly the recorded precision; never invent a day.
     if ("graduat" in text and re.search(r"\bmonth (?:and |& |/ )?year\b", text)

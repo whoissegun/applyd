@@ -15,10 +15,37 @@ from ..liveness import check_jobs_liveness
 from ..local_store import get_local_store
 
 
+def refresh_stored_profile(store: Any, profile_path: str | None) -> bool:
+    """Store ``profile_path`` as the current profile when it exists.
+
+    profile.json is the source of truth: an answer saved there must reach the
+    next apply without a separate `applyd evaluate`. False means the file is
+    present but unreadable, so the caller should stop rather than apply with
+    a stale profile.
+    """
+    if not profile_path:
+        return True
+    path = Path(profile_path)
+    if not path.exists():
+        return True
+    try:
+        profile = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"✗ {path} is not valid JSON: {exc}", file=sys.stderr)
+        return False
+    if not isinstance(profile, dict):
+        print(f"✗ {path} must contain a JSON object", file=sys.stderr)
+        return False
+    store.set_profile(profile)
+    return True
+
+
 def cmd_apply(args: argparse.Namespace) -> int:
     load_env()
     store = get_local_store()
     job = store.get(args.job_id)
+    if not refresh_stored_profile(store, getattr(args, "profile", None)):
+        return 3
     profile_record = store.get_profile()
     if job is None:
         print(f"✗ job {args.job_id!r} not found", file=sys.stderr)
